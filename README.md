@@ -168,14 +168,19 @@ expression. It is `None` when the code ends in a statement, the value is `None`
 or `undefined`, or the language is bash. In JavaScript a returned promise is
 awaited, so wrap `await` in an async function: `(async () => { ... })()`.
 
-Code that raises or exits non-zero returns normally, with `error` (a
-`RunCodeError` with `name` and `value`), the traceback in `stderr` and the
-interpreter's `exit_code`. Timeouts and connection failures still raise.
+Code that raises returns normally, with `error` (a `RunCodeError` with `name`
+and `value`), the traceback in `stderr` and the interpreter's `exit_code`. Code
+that exits on purpose (`sys.exit(2)`, `process.exit(2)`) sets only `exit_code`,
+so check it as well as `error`. In JavaScript, a throw from a timer or an
+unhandled rejection also sets `error`, and `result` keeps the last value if it
+was reached. Timeouts and connection failures still raise.
 `run_code` also takes `cwd`, `env` and `timeout`, and `AsyncSprite.run_code` is
 the awaitable version.
 
 Each call starts a new interpreter, so variables don't carry over between calls.
-Files written to the Sprite do. In bash, `$0` is `/dev/fd/3`.
+Files written to the Sprite do. In Python, `__file__` is a temporary copy of the
+code, so `multiprocessing` workers can import it. In bash, `$0` is `/dev/fd/3`,
+which is already closed, so the script can't read itself.
 
 ### Filesystem
 

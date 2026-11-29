@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -184,8 +185,6 @@ def run_driver(args: list[str], code: str) -> dict:
 
 
 def _base_env() -> dict:
-    import os
-
     return dict(os.environ)
 
 
@@ -251,6 +250,26 @@ def test_python_driver_survives_replaced_stdout_and_unprintable_exceptions() -> 
     assert unprintable["error"] == RunCodeError("E", "<exception str() failed>")
 
 
+def test_python_driver_supports_spawned_multiprocessing_workers() -> None:
+    run = py(
+        "import multiprocessing as mp\ndef f(x): return x * 2\n"
+        "if __name__ == '__main__':\n"
+        "    with mp.get_context('spawn').Pool(1) as pool:\n"
+        "        print(pool.map(f, [1, 2]))\n"
+        "import os\nos.path.exists(__file__)"
+    )
+    assert (run["stdout"], run["result"], run["error"]) == ("[2, 4]\n", "True", None)
+    assert not os.path.exists(py("__file__")["result"].strip("'"))
+
+
+def test_python_driver_reports_after_closing_fd_1_and_on_sys_exit() -> None:
+    closed = py("import os\nos.close(1)\n1")
+    assert (closed["exit_code"], closed["result"], closed["error"]) == (0, "1", None)
+    exited = py("import sys\nsys.exit('fatal')")
+    assert (exited["exit_code"], exited["error"]) == (1, None)
+    assert "fatal" in exited["stderr"]
+
+
 @needs_node
 def test_javascript_driver_result_promise_and_require() -> None:
     run = js('console.log("hi"); 1 + 1')
@@ -277,6 +296,15 @@ def test_javascript_driver_reports_errors() -> None:
     )
 
 
+@needs_node
+def test_javascript_driver_reports_late_throws_and_ended_stdout() -> None:
+    late = js("setTimeout(() => { throw new Error('late') }, 10); 5")
+    assert (late["exit_code"], late["result"]) == (1, "5")
+    assert late["error"] == RunCodeError("Error", "late")
+    ended = js("process.stdout.end(); 1")
+    assert (ended["exit_code"], ended["result"], ended["error"]) == (0, "1", None)
+
+
 @needs_bash
 def test_bash_driver_stdin_eof_exit_code_and_line_numbers() -> None:
     child = subprocess.run(
@@ -296,7 +324,6 @@ def test_bash_driver_stdin_eof_exit_code_and_line_numbers() -> None:
 
 def test_run_code_on_a_real_sprite(sprites_token: str, base_url: str) -> None:
     """Creates and destroys a billed Sprite unless SPRITE_TEST_NAME names one."""
-    import os
     import time
 
     client = SpritesClient(sprites_token, base_url=base_url)

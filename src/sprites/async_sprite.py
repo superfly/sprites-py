@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from .async_client import AsyncSpritesClient
     from .async_exec import AsyncCmd
     from .async_filesystem import AsyncSpriteFilesystem
+    from .code import RunCodeLanguage, RunCodeResult
     from .control import ControlConnection
     from .exec import CompletedProcess
 
@@ -343,6 +344,53 @@ class AsyncSprite:
             tty_rows=tty_rows,
             tty_cols=tty_cols,
             timeout=timeout,
+        )
+
+    async def run_code(
+        self,
+        code: str,
+        language: "RunCodeLanguage" = "python",
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Dict[str, str]] = None,
+        timeout: Optional[float] = None,
+    ) -> "RunCodeResult":
+        """Run a snippet of code and return its stdout, stderr and last value.
+
+        The code is sent to ``python3`` (the default), ``node`` or ``bash`` over
+        stdin, so it can be any size. ``result`` is the ``repr()`` (Python) or
+        ``util.inspect()`` (JavaScript) text of the last expression, as a REPL
+        shows it. Each call starts a new interpreter; files written to the Sprite
+        persist between calls, variables don't.
+
+        Code that raises or exits non-zero returns normally, with ``error`` and
+        ``exit_code`` set. Timeouts and connection failures still raise.
+
+        Args:
+            code: Source code to run.
+            language: ``"python"``, ``"javascript"`` or ``"bash"``.
+            cwd: Working directory.
+            env: Environment variables.
+            timeout: Maximum run time in seconds.
+
+        Returns:
+            A :class:`RunCodeResult`.
+
+        Raises:
+            ValueError: If the language is not supported.
+            NetworkError: If the connection closes before the code finishes.
+            TimeoutError: If the timeout expires.
+
+        Example::
+
+            run = await sprite.run_code("import math\\nprint('hi')\\nmath.sqrt(2)")
+            run.stdout  # 'hi\\n'
+            run.result  # '1.4142135623730951'
+        """
+        from .code import async_run_code
+
+        return await async_run_code(
+            self, code, language, cwd=cwd, env=env, timeout=timeout
         )
 
     async def run(

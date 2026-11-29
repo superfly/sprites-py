@@ -26,6 +26,7 @@ from .async_exec import AsyncCmd
 from .async_filesystem import AsyncSpriteFilesystem, AsyncSpritePath
 from .async_sprite import AsyncSprite
 from .client import SpritesClient
+from .code import RunCodeError, RunCodeLanguage, RunCodeResult
 from .control import ControlConnection, OpConn
 from .exceptions import (
     AuthenticationError,
@@ -82,6 +83,9 @@ __all__ = [
     "AsyncCmd",
     "ControlConnection",
     "OpConn",
+    "RunCodeResult",
+    "RunCodeError",
+    "RunCodeLanguage",
     # Exceptions
     "SpriteError",
     "NetworkError",

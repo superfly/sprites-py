@@ -7,7 +7,7 @@ name = "sprites-py"
 version = "0.7.2"
 description = "Python SDK for Fly.io Sprites: computers for agents. Sprite management, remote command execution, filesystems, checkpoints, services, and network policy from Python."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "MIT"
 keywords = [
     "sprites",
@@ -26,7 +26,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -61,14 +60,14 @@ sprites-cli = "sprites.cli:main"
 where = ["src"]
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.10"
 follow_imports = "skip"
 ignore_missing_imports = true
 warn_return_any = true
 warn_unused_configs = true
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

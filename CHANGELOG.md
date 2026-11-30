@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Dropped support for Python 3.9, which reached end-of-life in October 2025.
+  The SDK now requires Python 3.10 or newer.
+
 ## 0.7.2
 
 - Fixed synchronous caller deadlines to raise a descriptive

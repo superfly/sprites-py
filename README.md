@@ -228,7 +228,7 @@ provides a Sprites-backed implementation of the Agents SDK sandbox interface.
 
 ## Requirements
 
-- Python 3.9+
+- Python 3.10+
 - websockets
 - httpx
 - client-signals

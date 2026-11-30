@@ -85,7 +85,7 @@ def run_sync(coro: Coroutine[Any, Any, T], timeout: float | None = None) -> T:
     try:
         return future.result(timeout=timeout)
     except FutureTimeoutError as error:
-        # On Python 3.9/3.10 this is distinct from builtins.TimeoutError.
+        # On Python 3.10 this is distinct from builtins.TimeoutError.
         # Preserve exceptions raised by the coroutine itself, including SDK timeouts.
         if future.done() and not future.cancelled() and future.exception() is error:
             raise

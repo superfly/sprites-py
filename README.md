@@ -143,6 +143,45 @@ and fall back to the standard exec WebSocket otherwise.
 Use `sprite.command(...)` instead of `sprite.run(...)` when you need streaming
 stdin/stdout/stderr handles.
 
+### Running code
+
+`run_code` runs a snippet with `python3` (the default), `node` or `bash` on the
+Sprite and returns its output and the value of its last expression, the way a
+REPL or notebook cell does. The code is sent over stdin, so it can be any size.
+
+```python
+run = sprite.run_code("import math\nprint('computing')\nmath.sqrt(2)")
+run.stdout     # 'computing\n'
+run.result     # '1.4142135623730951'
+run.exit_code  # 0
+
+js = sprite.run_code("const xs = [1, 2, 3]; xs.map(x => x * 2)", "javascript")
+js.result      # '[ 2, 4, 6 ]'
+
+failed = sprite.run_code("1 / 0")
+failed.error   # RunCodeError(name='ZeroDivisionError', value='division by zero')
+failed.stderr  # the traceback
+```
+
+`result` is the Python `repr()` or Node `util.inspect()` text of the last
+expression. It is `None` when the code ends in a statement, the value is `None`
+or `undefined`, or the language is bash. In JavaScript a returned promise is
+awaited, so wrap `await` in an async function: `(async () => { ... })()`.
+
+Code that raises returns normally, with `error` (a `RunCodeError` with `name`
+and `value`), the traceback in `stderr` and the interpreter's `exit_code`. Code
+that exits on purpose (`sys.exit(2)`, `process.exit(2)`) sets only `exit_code`,
+so check it as well as `error`. In JavaScript, a throw from a timer or an
+unhandled rejection also sets `error`, and `result` keeps the last value if it
+was reached. Timeouts and connection failures still raise.
+`run_code` also takes `cwd`, `env` and `timeout`, and `AsyncSprite.run_code` is
+the awaitable version.
+
+Each call starts a new interpreter, so variables don't carry over between calls.
+Files written to the Sprite do. In Python, `__file__` is a temporary copy of the
+code, so `multiprocessing` workers can import it. In bash, `$0` is `/dev/fd/3`,
+which is already closed, so the script can't read itself.
+
 ### Filesystem
 
 ```python

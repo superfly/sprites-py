@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import posixpath
 
 import httpx
 import pytest
@@ -304,6 +305,56 @@ async def test_async_filesystem_uses_async_transport_and_path_types() -> None:
 
     assert ("PUT", "/v1/sprites/demo/fs/write") in seen
     assert ("GET", "/v1/sprites/demo/fs/read") in seen
+
+
+@pytest.mark.asyncio
+async def test_async_filesystem_stat_describes_directories_themselves() -> None:
+    tree = {
+        "/app": {"name": "app", "path": "/app", "isDir": True},
+        "/app/empty": {"name": "empty", "path": "/app/empty", "isDir": True},
+        "/app/data": {"name": "data", "path": "/app/data", "isDir": True},
+        "/app/data/a.txt": {"name": "a.txt", "path": "/app/data/a.txt", "size": 3},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/fs/list")
+        path = request.url.params["path"]
+        if path != "/" and path not in tree:
+            return httpx.Response(404, json={"error": "no such file or directory"})
+        # Like the server: a file lists itself, a directory lists its children,
+        # and an empty directory has "entries": null.
+        if path in tree and not tree[path].get("isDir"):
+            entries = [tree[path]]
+        else:
+            entries = [
+                entry
+                for child, entry in tree.items()
+                if child != path and posixpath.dirname(child) == path
+            ]
+        return httpx.Response(
+            200,
+            json={"path": path, "entries": entries or None, "count": len(entries)},
+        )
+
+    client = await make_async_client(handler)
+    try:
+        fs = client.sprite("demo").filesystem("/app")
+        data = fs / "data"
+        empty = fs / "empty"
+
+        assert (await data.stat()).name == "data"
+        assert await data.is_dir() is True
+        assert await data.is_file() is False
+        await data.mkdir(exist_ok=True)
+        assert await empty.exists() is True
+        assert await empty.is_dir() is True
+        assert await empty.listdir() == []
+        assert await data.listdir() == ["a.txt"]
+        assert (await (data / "a.txt").stat()).size == 3
+        assert await (data / "a.txt").is_file() is True
+        assert await fs.root.is_dir() is True
+    finally:
+        await client.aclose()
 
 
 @pytest.mark.asyncio

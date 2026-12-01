@@ -15,7 +15,13 @@ from .exceptions import (
     FilesystemError,
     IsADirectoryError_,
 )
-from .filesystem import SpritePath, _handle_filesystem_error
+from .filesystem import (
+    SpritePath,
+    _child_entry,
+    _file_entry,
+    _handle_filesystem_error,
+    _root_stat,
+)
 from .types import FileStat
 
 if TYPE_CHECKING:
@@ -90,10 +96,19 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
             FileNotFoundError_: If the path does not exist.
         """
         response = await self._request("GET", "/list", "stat", params=self._params())
-        entries = response.json().get("entries", [])
-        if not entries:
-            raise FileNotFoundError_("stat", self._path)
-        entry = entries[0]
+        listing = response.json()
+        entry = _file_entry(listing, self._path)
+        if entry is None:
+            path = posixpath.normpath(listing.get("path", self._path))
+            if path == "/":
+                return _root_stat()
+            parent = self._new(posixpath.dirname(path))
+            response = await parent._request(
+                "GET", "/list", "stat", params=parent._params()
+            )
+            entry = _child_entry(response.json(), path)
+            if entry is None:
+                raise FileNotFoundError_("stat", self._path)
         mod_time = datetime.now()
         if entry.get("modTime"):
             try:
@@ -168,7 +183,8 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
     async def iterdir(self) -> AsyncIterator["AsyncSpritePath"]:
         """Yield paths contained in this remote directory."""
         response = await self._request("GET", "/list", "iterdir", params=self._params())
-        for entry in response.json().get("entries", []):
+        # An empty directory comes back as "entries": null.
+        for entry in response.json().get("entries") or []:
             name = entry.get("name", "")
             if name:
                 yield self._new(posixpath.join(self._path, name))

@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
+- Added `Sprite.run_code` (and `AsyncSprite.run_code`) to run Python,
+  JavaScript or bash on a Sprite and return stdout, stderr, the value of the
+  last expression and any exception.
 - Dropped support for Python 3.9, which reached end-of-life in October 2025.
   The SDK now requires Python 3.10 or newer.
 

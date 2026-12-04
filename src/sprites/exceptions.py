@@ -168,6 +168,10 @@ def parse_api_error(
             data: dict[str, Any] = json.loads(body)
             error_code = data.get("error")
             message = data.get("message", "")
+            # Newer endpoints nest the code and message in an error object.
+            if isinstance(error_code, dict):
+                message = message or error_code.get("message", "")
+                error_code = error_code.get("code")
             limit = data.get("limit")
             window_seconds = data.get("window_seconds")
             retry_after_seconds = data.get("retry_after_seconds")

@@ -156,6 +156,24 @@ class TestParseAPIError:
         assert err.upgrade_available is True
         assert err.upgrade_url == "https://fly.io/upgrade"
 
+    def test_parses_nested_error_object(self):
+        """Test parsing an error whose code and message sit in an error object."""
+        body = json.dumps(
+            {
+                "error": {
+                    "code": "invalid_automation",
+                    "message": "when must be a cron trigger",
+                    "details": {},
+                    "request_id": "req-1",
+                }
+            }
+        ).encode()
+
+        err = parse_api_error(400, body)
+        assert err is not None
+        assert err.error_code == "invalid_automation"
+        assert str(err) == "when must be a cron trigger"
+
     def test_parses_rate_limit_headers(self):
         """Test parsing rate limit headers."""
         headers = {

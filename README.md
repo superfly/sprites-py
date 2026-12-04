@@ -248,6 +248,45 @@ new_policy = NetworkPolicy(rules=[
 sprite.update_network_policy(new_policy)
 ```
 
+### Automations
+
+Automations run on a cron schedule: they wake the Sprite or run a command in
+it. They are available on Sprites 2 Sprites, up to 10 per Sprite.
+
+```python
+from sprites import AutomationAction, AutomationTrigger
+
+# Create or update an automation; omitted fields keep their current values
+sprite.put_automation(
+    "nightly-backup",
+    when=AutomationTrigger(expression="0 3 * * *", timezone="America/New_York"),
+    action=AutomationAction(
+        type="exec",
+        argv=["/app/backup.sh"],
+        after="sleep_if_woken",
+        timeout=600,
+    ),
+)
+
+# Inspect automations and their next runs
+for automation in sprite.list_automations():
+    print(automation.name, automation.enabled, automation.next_run_at)
+
+# Pause, or run now; run_automation returns once the run is accepted
+sprite.put_automation("nightly-backup", enabled=False)
+sprite.run_automation("nightly-backup")
+
+# Read the last outcome once last_finished_at moves past the run
+latest = sprite.get_automation("nightly-backup")
+print(latest.last_finished_at, latest.last_exit_code, latest.last_error)
+
+sprite.delete_automation("nightly-backup")
+```
+
+Reading automations needs the same full-access token as managing them, because
+an exec action's `argv` is returned whole. To change an automation's timezone,
+delete it and create it again.
+
 ## Client signals
 
 Requests carry coarse, privacy-safe [client signals](https://github.com/superfly/client-signals)

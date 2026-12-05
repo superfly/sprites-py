@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import posixpath
 
 import httpx
 import pytest
@@ -177,3 +178,49 @@ def test_filesystem_exists_and_missing_ok_handle_not_found(make_mock_client) -> 
         missing.unlink()
 
     assert len(delete_requests) == 2
+
+
+def test_filesystem_stat_describes_directories_themselves(make_mock_client) -> None:
+    tree = {
+        "/app": {"name": "app", "path": "/app", "isDir": True},
+        "/app/empty": {"name": "empty", "path": "/app/empty", "isDir": True},
+        "/app/data": {"name": "data", "path": "/app/data", "isDir": True},
+        "/app/data/a.txt": {"name": "a.txt", "path": "/app/data/a.txt", "size": 3},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/fs/list")
+        path = request.url.params["path"]
+        if path != "/" and path not in tree:
+            return httpx.Response(404, json={"error": "no such file or directory"})
+        # Like the server: a file lists itself, a directory lists its children,
+        # and an empty directory has "entries": null.
+        if path in tree and not tree[path].get("isDir"):
+            entries = [tree[path]]
+        else:
+            entries = [
+                entry
+                for child, entry in tree.items()
+                if child != path and posixpath.dirname(child) == path
+            ]
+        return httpx.Response(
+            200,
+            json={"path": path, "entries": entries or None, "count": len(entries)},
+        )
+
+    client = make_mock_client(handler)
+    fs = client.sprite("demo").filesystem("/app")
+    data = fs / "data"
+    empty = fs / "empty"
+
+    assert data.stat().name == "data"
+    assert data.is_dir() is True
+    assert data.is_file() is False
+    data.mkdir(exist_ok=True)
+    assert empty.exists() is True
+    assert empty.is_dir() is True
+    assert empty.listdir() == []
+    assert data.listdir() == ["a.txt"]
+    assert (data / "a.txt").stat().size == 3
+    assert (data / "a.txt").is_file() is True
+    assert fs.root.is_dir() is True

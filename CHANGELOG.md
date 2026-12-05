@@ -7,6 +7,10 @@
   last expression and any exception.
 - Dropped support for Python 3.9, which reached end-of-life in October 2025.
   The SDK now requires Python 3.10 or newer.
+- Fixed `stat()`, `exists()`, `is_dir()`, `is_file()` and `mkdir(exist_ok=True)`
+  on directories, which described a directory's first child instead of the
+  directory, and reported an empty directory as missing. `iterdir()` and
+  `listdir()` no longer raise `TypeError` on an empty directory.
 
 ## 0.7.2
 

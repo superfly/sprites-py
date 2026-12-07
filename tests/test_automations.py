@@ -230,3 +230,18 @@ async def test_async_automation_operations() -> None:
         ("POST", "/v1/sprites/demo/automations/nightly/run", None),
         ("DELETE", "/v1/sprites/demo/automations/nightly", None),
     ]
+
+
+@pytest.mark.parametrize("name", ["", ".", ".."])
+def test_automation_names_that_resolve_away_are_rejected(
+    make_mock_client, name
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"unexpected request: {request.method} {request.url}")
+
+    sprite = make_mock_client(handler).sprite("demo")
+
+    with pytest.raises(ValueError, match="invalid automation name"):
+        sprite.delete_automation(name)
+    with pytest.raises(ValueError, match="invalid automation name"):
+        sprite.put_automation(name, enabled=False)

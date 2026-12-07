@@ -15,9 +15,15 @@ if TYPE_CHECKING:
 
 
 def automations_url(base_url: str, sprite_name: str, name: Optional[str] = None) -> str:
-    """Build the collection URL, or one automation's URL when name is given."""
+    """Build the collection URL, or one automation's URL when name is given.
+
+    Raises ValueError for "", "." and "..": HTTP clients resolve those path
+    segments, so a request would reach the collection or the sprite itself.
+    """
     url = f"{sprite_base_url(base_url, sprite_name)}/automations"
     if name is not None:
+        if name in ("", ".", ".."):
+            raise ValueError(f"invalid automation name: {name!r}")
         url += f"/{quote_path_segment(name)}"
     return url
 

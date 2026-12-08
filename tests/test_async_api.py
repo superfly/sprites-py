@@ -26,7 +26,9 @@ from sprites import (
 from sprites.exceptions import (
     AuthenticationError,
     ExitError,
+    FileNotFoundError_,
     NotFoundError,
+    PermissionError_,
     TimeoutError,
 )
 from sprites.exec import Cmd
@@ -304,6 +306,107 @@ async def test_async_filesystem_uses_async_transport_and_path_types() -> None:
 
     assert ("PUT", "/v1/sprites/demo/fs/write") in seen
     assert ("GET", "/v1/sprites/demo/fs/read") in seen
+
+
+@pytest.mark.asyncio
+async def test_async_filesystem_stat_describes_directories_themselves(
+    fs_list_handler, fs_tree
+) -> None:
+    client = await make_async_client(fs_list_handler(fs_tree))
+    try:
+        fs = client.sprite("demo").filesystem("/app")
+        data = fs / "data"
+        empty = fs / "empty"
+
+        assert (await data.stat()).name == "data"
+        assert await data.is_dir() is True
+        assert await data.is_file() is False
+        await data.mkdir(exist_ok=True)
+        assert await empty.exists() is True
+        assert await empty.is_dir() is True
+        assert await empty.listdir() == []
+        assert await data.listdir() == ["a.txt"]
+        assert (await (data / "a.txt").stat()).size == 3
+        assert await (data / "a.txt").is_file() is True
+        assert await fs.root.is_dir() is True
+        assert (await fs.root.stat()).is_dir is True
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_filesystem_checks_do_not_read_the_parent(
+    fs_list_handler, fs_tree
+) -> None:
+    # /app can be entered but not listed, like a mode 711 directory.
+    seen: list[str] = []
+    client = await make_async_client(
+        fs_list_handler(fs_tree, denied={"/app"}, seen=seen)
+    )
+    try:
+        data = client.sprite("demo").filesystem("/app") / "data"
+
+        assert await data.exists() is True
+        assert await data.is_dir() is True
+        assert await data.is_file() is False
+        await data.mkdir(exist_ok=True)
+        assert seen == ["/app/data"] * 4
+
+        # Only stat() needs the parent, for the directory's own mode and times.
+        with pytest.raises(PermissionError_) as denied:
+            await data.stat()
+        assert denied.value.path == "/app/data"
+        assert seen[-2:] == ["/app/data", "/app"]
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_filesystem_stat_of_directory_gone_from_parent_listing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        # /app/gone listed as an empty directory, then was removed before its
+        # parent was read.
+        path = request.url.params["path"]
+        return httpx.Response(200, json={"path": path, "entries": None, "count": 0})
+
+    client = await make_async_client(handler)
+    try:
+        gone = client.sprite("demo").filesystem("/app") / "gone"
+
+        with pytest.raises(FileNotFoundError_) as missing:
+            await gone.stat()
+        assert missing.value.path == "/app/gone"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_filesystem_follows_links(fs_list_handler, fs_tree) -> None:
+    links = {
+        "/app/current": "/app/data",
+        "/app/latest.txt": "/app/data/a.txt",
+        "/app/broken": "/app/nowhere",
+    }
+    client = await make_async_client(fs_list_handler(fs_tree, links=links))
+    try:
+        fs = client.sprite("demo").filesystem("/app")
+        current = fs / "current"
+        latest = fs / "latest.txt"
+
+        assert await current.is_dir() is True
+        assert await current.is_file() is False
+        await current.mkdir(exist_ok=True)
+        assert await current.listdir() == ["a.txt"]
+        # The parent's listing has the link, not what it points at.
+        stat = await current.stat()
+        assert (stat.is_dir, stat.mode, stat.size) == (True, "777", len("/app/data"))
+
+        assert await latest.is_file() is True
+        assert await latest.is_dir() is False
+        assert (await latest.stat()).size == 3
+        assert await (fs / "broken").exists() is False
+    finally:
+        await client.aclose()
 
 
 @pytest.mark.asyncio

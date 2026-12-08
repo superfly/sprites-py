@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import posixpath
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List, Union
+from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List, Optional, Union
 
 import httpx
 
@@ -15,7 +15,13 @@ from .exceptions import (
     FilesystemError,
     IsADirectoryError_,
 )
-from .filesystem import SpritePath, _handle_filesystem_error
+from .filesystem import (
+    SpritePath,
+    _child_entry,
+    _file_entry,
+    _handle_filesystem_error,
+    _root_stat,
+)
 from .types import FileStat
 
 if TYPE_CHECKING:
@@ -58,10 +64,23 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
     def _params(self) -> Dict[str, str]:
         return {"path": self._path, "workingDir": self._fs._working_dir}
 
+    async def _list(self, operation: str, path: Optional[str] = None) -> Dict[str, Any]:
+        """Return the /fs/list response for path, or for this path.
+
+        Errors name this path either way, so a failure reading a directory's
+        parent in stat() is reported for the path the caller asked about.
+        """
+        params = self._params()
+        if path is not None:
+            params["path"] = path
+        response = await self._request("GET", "/list", operation, params=params)
+        listing: Dict[str, Any] = response.json()
+        return listing
+
     async def exists(self) -> bool:
         """Return whether the remote path exists."""
         try:
-            await self.stat()
+            await self._list("stat")
             return True
         except FileNotFoundError_:
             return False
@@ -69,31 +88,57 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
     async def is_file(self) -> bool:
         """Return whether the remote path is a regular file."""
         try:
-            return not (await self.stat()).is_dir
+            return not await self._lists_as_dir()
         except FileNotFoundError_:
             return False
 
     async def is_dir(self) -> bool:
         """Return whether the remote path is a directory."""
         try:
-            return (await self.stat()).is_dir
+            return await self._lists_as_dir()
         except FileNotFoundError_:
             return False
 
+    async def _lists_as_dir(self) -> bool:
+        """Return whether listing this path shows a directory.
+
+        One request for the path itself is enough to tell, so the checks built
+        on this work under a parent that cannot be listed, and follow links.
+        """
+        return _file_entry(await self._list("stat"), self._path) is None
+
     async def stat(self) -> FileStat:
         """Return remote file metadata.
+
+        A file is described by its own listing. A directory's listing only has
+        its children, so its size, mode and mod_time are read from its parent's
+        listing. That is a second request, it fetches the whole parent listing,
+        and it needs the parent to be listable: an error listing the parent is
+        raised here for this path. exists(), is_dir() and is_file() only read
+        the path itself.
+
+        For a link to a directory, size, mode and mod_time are the link's own,
+        which is all the parent's listing has.
 
         Returns:
             Metadata for the remote path.
 
         Raises:
-            FileNotFoundError_: If the path does not exist.
+            FileNotFoundError_: If the path does not exist, or is a directory
+                that is not in its parent's listing, for example because it
+                was removed in between.
         """
-        response = await self._request("GET", "/list", "stat", params=self._params())
-        entries = response.json().get("entries", [])
-        if not entries:
-            raise FileNotFoundError_("stat", self._path)
-        entry = entries[0]
+        listing = await self._list("stat")
+        entry = _file_entry(listing, self._path)
+        is_dir = entry is None
+        if entry is None:
+            path = posixpath.normpath(listing.get("path", self._path))
+            if path == "/":
+                return _root_stat()
+            parent = await self._list("stat", posixpath.dirname(path))
+            entry = _child_entry(parent, path)
+            if entry is None:
+                raise FileNotFoundError_("stat", self._path)
         mod_time = datetime.now()
         if entry.get("modTime"):
             try:
@@ -108,7 +153,7 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
             size=entry.get("size", 0),
             mode=entry.get("mode", "0644"),
             mod_time=mod_time,
-            is_dir=entry.get("isDir", False),
+            is_dir=is_dir,
         )
 
     async def read_bytes(self) -> bytes:
@@ -167,8 +212,8 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
 
     async def iterdir(self) -> AsyncIterator["AsyncSpritePath"]:
         """Yield paths contained in this remote directory."""
-        response = await self._request("GET", "/list", "iterdir", params=self._params())
-        for entry in response.json().get("entries", []):
+        # An empty directory comes back as "entries": null.
+        for entry in (await self._list("iterdir")).get("entries") or []:
             name = entry.get("name", "")
             if name:
                 yield self._new(posixpath.join(self._path, name))
@@ -189,8 +234,7 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
         """
         if exist_ok:
             try:
-                stat = await self.stat()
-                if stat.is_dir:
+                if await self._lists_as_dir():
                     return
                 raise FilesystemError(
                     "exists but is not a directory", "mkdir", self._path

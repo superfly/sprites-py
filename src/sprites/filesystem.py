@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import posixpath
 from datetime import datetime
-from typing import TYPE_CHECKING, Dict, Iterator, List, Union
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Union
 
 import httpx
 
@@ -65,6 +65,61 @@ def _handle_filesystem_error(
         raise FilesystemError(response.text, operation, path) from None
 
 
+def _same_path(entry: Dict[str, Any], path: str) -> bool:
+    """Return whether a listing entry is for path, however each is spelled."""
+    entry_path = entry.get("path")
+    if not isinstance(entry_path, str):
+        return False
+    return posixpath.normpath(entry_path) == posixpath.normpath(path)
+
+
+def _file_entry(listing: Dict[str, Any], path: str) -> Optional[Dict[str, Any]]:
+    """Return the entry a file's listing describes the file itself with.
+
+    The server has no stat endpoint, so stat is built on /fs/list. Listing a
+    file returns one entry for the file itself, but listing a directory returns
+    its children, which say nothing about the directory and are empty for an
+    empty one. So None means the listing is a directory's.
+
+    The server follows links when it lists a path, so this answers for what a
+    link points at.
+    """
+    # An empty directory comes back as "entries": null.
+    entries = listing.get("entries") or []
+    if (
+        len(entries) == 1
+        and _same_path(entries[0], listing.get("path", path))
+        and not entries[0].get("isDir", False)
+    ):
+        entry: Dict[str, Any] = entries[0]
+        return entry
+    return None
+
+
+def _child_entry(listing: Dict[str, Any], path: str) -> Optional[Dict[str, Any]]:
+    """Return the entry for path in its parent directory's listing."""
+    for entry in listing.get("entries") or []:
+        if _same_path(entry, path):
+            child: Dict[str, Any] = entry
+            return child
+    return None
+
+
+def _root_stat() -> FileStat:
+    """Return the stat for "/", which has no parent to look it up in.
+
+    Nothing the server sends describes "/", so the mode and time are stand-ins.
+    """
+    return FileStat(
+        name="/",
+        path="/",
+        size=0,
+        mode="755",
+        mod_time=datetime.now(),
+        is_dir=True,
+    )
+
+
 class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
     """
     A pathlib.Path-like interface for sprite filesystem operations.
@@ -94,7 +149,7 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
     def exists(self) -> bool:
         """Return True if this path exists."""
         try:
-            self.stat()
+            self._list("stat")
             return True
         except FileNotFoundError_:
             return False
@@ -102,49 +157,55 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
     def is_file(self) -> bool:
         """Return True if this path is a regular file."""
         try:
-            return not self.stat().is_dir
+            return not self._lists_as_dir()
         except FileNotFoundError_:
             return False
 
     def is_dir(self) -> bool:
         """Return True if this path is a directory."""
         try:
-            return self.stat().is_dir
+            return self._lists_as_dir()
         except FileNotFoundError_:
             return False
+
+    def _lists_as_dir(self) -> bool:
+        """Return whether listing this path shows a directory.
+
+        One request for the path itself is enough to tell, so the checks built
+        on this work under a parent that cannot be listed, and follow links.
+        """
+        return _file_entry(self._list("stat"), self._path) is None
 
     def stat(self) -> FileStat:
         """
         Return stat information for this path.
 
+        A file is described by its own listing. A directory's listing only has
+        its children, so its size, mode and mod_time are read from its parent's
+        listing. That is a second request, it fetches the whole parent listing,
+        and it needs the parent to be listable: an error listing the parent is
+        raised here for this path. If the directory is not in that listing, for
+        example because it was removed in between, FileNotFoundError_ is
+        raised. exists(), is_dir() and is_file() only read the path itself.
+
+        For a link to a directory, size, mode and mod_time are the link's own,
+        which is all the parent's listing has.
+
         Returns:
             FileStat with name, path, size, mode, mod_time, is_dir
         """
-        url = self._build_url("/list")
-        params = {
-            "path": self._path,
-            "workingDir": self._fs._working_dir,
-        }
+        listing = self._list("stat")
+        entry = _file_entry(listing, self._path)
+        is_dir = entry is None
+        if entry is None:
+            path = posixpath.normpath(listing.get("path", self._path))
+            if path == "/":
+                return _root_stat()
+            parent = self._list("stat", posixpath.dirname(path))
+            entry = _child_entry(parent, path)
+            if entry is None:
+                raise FileNotFoundError_("stat", self._path)
 
-        try:
-            response = self._fs._sprite.client._client.get(
-                url,
-                headers=self._headers(),
-                params=params,
-            )
-        except httpx.RequestError as e:
-            raise FilesystemError(str(e), "stat", self._path)
-
-        if not response.is_success:
-            self._handle_error(response, "stat")
-
-        data = response.json()
-        entries = data.get("entries", [])
-
-        if not entries:
-            raise FileNotFoundError_("stat", self._path)
-
-        entry = entries[0]
         mod_time = datetime.now()
         if entry.get("modTime"):
             try:
@@ -160,8 +221,35 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
             size=entry.get("size", 0),
             mode=entry.get("mode", "0644"),
             mod_time=mod_time,
-            is_dir=entry.get("isDir", False),
+            is_dir=is_dir,
         )
+
+    def _list(self, operation: str, path: Optional[str] = None) -> Dict[str, Any]:
+        """Return the /fs/list response for path, or for this path.
+
+        Errors name this path either way, so a failure reading a directory's
+        parent in stat() is reported for the path the caller asked about.
+        """
+        url = self._build_url("/list")
+        params = {
+            "path": self._path if path is None else path,
+            "workingDir": self._fs._working_dir,
+        }
+
+        try:
+            response = self._fs._sprite.client._client.get(
+                url,
+                headers=self._headers(),
+                params=params,
+            )
+        except httpx.RequestError as e:
+            raise FilesystemError(str(e), operation, self._path)
+
+        if not response.is_success:
+            self._handle_error(response, operation)
+
+        listing: Dict[str, Any] = response.json()
+        return listing
 
     def read_bytes(self) -> bytes:
         """
@@ -263,31 +351,8 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
         Yields:
             SpritePath for each entry in the directory
         """
-        url = self._build_url("/list")
-        params = {
-            "path": self._path,
-            "workingDir": self._fs._working_dir,
-        }
-
-        try:
-            response = self._fs._sprite.client._client.get(
-                url,
-                headers=self._headers(),
-                params=params,
-            )
-        except httpx.RequestError as e:
-            raise FilesystemError(str(e), "iterdir", self._path)
-
-        if not response.is_success:
-            self._handle_error(response, "iterdir")
-
-        data = response.json()
-
-        # Check if we're listing a directory (has entries) or a file (single entry)
-        entries = data.get("entries", [])
-
-        # If the path matches and there are entries with different paths, it's a directory
-        for entry in entries:
+        # An empty directory comes back as "entries": null.
+        for entry in self._list("iterdir").get("entries") or []:
             entry_name = entry.get("name", "")
             if entry_name:
                 yield SpritePath(self._fs, posixpath.join(self._path, entry_name))
@@ -315,8 +380,7 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
         # Check if already exists
         if exist_ok:
             try:
-                stat = self.stat()
-                if stat.is_dir:
+                if self._lists_as_dir():
                     return
                 raise FilesystemError(
                     "exists but is not a directory", "mkdir", self._path

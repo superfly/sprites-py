@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import json
-import posixpath
 
 import httpx
 import pytest
 
-from sprites.exceptions import FileNotFoundError_
+from sprites.exceptions import FileNotFoundError_, PermissionError_
 
 
 def test_sprite_filesystem_builds_pathlike_objects(make_mock_client) -> None:
@@ -180,35 +179,10 @@ def test_filesystem_exists_and_missing_ok_handle_not_found(make_mock_client) -> 
     assert len(delete_requests) == 2
 
 
-def test_filesystem_stat_describes_directories_themselves(make_mock_client) -> None:
-    tree = {
-        "/app": {"name": "app", "path": "/app", "isDir": True},
-        "/app/empty": {"name": "empty", "path": "/app/empty", "isDir": True},
-        "/app/data": {"name": "data", "path": "/app/data", "isDir": True},
-        "/app/data/a.txt": {"name": "a.txt", "path": "/app/data/a.txt", "size": 3},
-    }
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/fs/list")
-        path = request.url.params["path"]
-        if path != "/" and path not in tree:
-            return httpx.Response(404, json={"error": "no such file or directory"})
-        # Like the server: a file lists itself, a directory lists its children,
-        # and an empty directory has "entries": null.
-        if path in tree and not tree[path].get("isDir"):
-            entries = [tree[path]]
-        else:
-            entries = [
-                entry
-                for child, entry in tree.items()
-                if child != path and posixpath.dirname(child) == path
-            ]
-        return httpx.Response(
-            200,
-            json={"path": path, "entries": entries or None, "count": len(entries)},
-        )
-
-    client = make_mock_client(handler)
+def test_filesystem_stat_describes_directories_themselves(
+    make_mock_client, fs_list_handler, fs_tree
+) -> None:
+    client = make_mock_client(fs_list_handler(fs_tree))
     fs = client.sprite("demo").filesystem("/app")
     data = fs / "data"
     empty = fs / "empty"
@@ -224,3 +198,87 @@ def test_filesystem_stat_describes_directories_themselves(make_mock_client) -> N
     assert (data / "a.txt").stat().size == 3
     assert (data / "a.txt").is_file() is True
     assert fs.root.is_dir() is True
+    assert fs.root.stat().is_dir is True
+
+
+def test_filesystem_checks_do_not_read_the_parent(
+    make_mock_client, fs_list_handler, fs_tree
+) -> None:
+    # /app can be entered but not listed, like a mode 711 directory.
+    seen: list[str] = []
+    client = make_mock_client(fs_list_handler(fs_tree, denied={"/app"}, seen=seen))
+    data = client.sprite("demo").filesystem("/app") / "data"
+
+    assert data.exists() is True
+    assert data.is_dir() is True
+    assert data.is_file() is False
+    data.mkdir(exist_ok=True)
+    assert seen == ["/app/data"] * 4
+
+    # Only stat() needs the parent, for the directory's own mode and times.
+    with pytest.raises(PermissionError_) as denied:
+        data.stat()
+    assert denied.value.path == "/app/data"
+    assert seen[-2:] == ["/app/data", "/app"]
+
+
+def test_filesystem_stat_of_directory_gone_from_parent_listing(
+    make_mock_client,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        # /app/gone listed as an empty directory, then was removed before its
+        # parent was read.
+        path = request.url.params["path"]
+        return httpx.Response(200, json={"path": path, "entries": None, "count": 0})
+
+    client = make_mock_client(handler)
+    gone = client.sprite("demo").filesystem("/app") / "gone"
+
+    with pytest.raises(FileNotFoundError_) as missing:
+        gone.stat()
+    assert missing.value.path == "/app/gone"
+
+
+def test_filesystem_follows_links(make_mock_client, fs_list_handler, fs_tree) -> None:
+    links = {
+        "/app/current": "/app/data",
+        "/app/latest.txt": "/app/data/a.txt",
+        "/app/broken": "/app/nowhere",
+    }
+    client = make_mock_client(fs_list_handler(fs_tree, links=links))
+    fs = client.sprite("demo").filesystem("/app")
+    current = fs / "current"
+    latest = fs / "latest.txt"
+
+    assert current.is_dir() is True
+    assert current.is_file() is False
+    current.mkdir(exist_ok=True)
+    assert current.listdir() == ["a.txt"]
+    # The parent's listing has the link, not what it points at.
+    stat = current.stat()
+    assert (stat.is_dir, stat.mode, stat.size) == (True, "777", len("/app/data"))
+
+    assert latest.is_file() is True
+    assert latest.is_dir() is False
+    assert latest.stat().size == 3
+    assert (fs / "broken").exists() is False
+
+
+def test_filesystem_file_listing_path_is_compared_normalized(
+    make_mock_client,
+) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params["path"])
+        entry = {"name": "a.txt", "path": "/app/data//a.txt", "size": 3}
+        return httpx.Response(
+            200, json={"path": "/app/data/a.txt", "entries": [entry], "count": 1}
+        )
+
+    client = make_mock_client(handler)
+    file = client.sprite("demo").filesystem("/app") / "data/a.txt"
+
+    assert file.is_file() is True
+    assert file.stat().size == 3
+    assert seen == ["/app/data/a.txt"] * 2

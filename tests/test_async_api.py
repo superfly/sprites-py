@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-import posixpath
 
 import httpx
 import pytest
@@ -27,7 +26,9 @@ from sprites import (
 from sprites.exceptions import (
     AuthenticationError,
     ExitError,
+    FileNotFoundError_,
     NotFoundError,
+    PermissionError_,
     TimeoutError,
 )
 from sprites.exec import Cmd
@@ -308,35 +309,10 @@ async def test_async_filesystem_uses_async_transport_and_path_types() -> None:
 
 
 @pytest.mark.asyncio
-async def test_async_filesystem_stat_describes_directories_themselves() -> None:
-    tree = {
-        "/app": {"name": "app", "path": "/app", "isDir": True},
-        "/app/empty": {"name": "empty", "path": "/app/empty", "isDir": True},
-        "/app/data": {"name": "data", "path": "/app/data", "isDir": True},
-        "/app/data/a.txt": {"name": "a.txt", "path": "/app/data/a.txt", "size": 3},
-    }
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/fs/list")
-        path = request.url.params["path"]
-        if path != "/" and path not in tree:
-            return httpx.Response(404, json={"error": "no such file or directory"})
-        # Like the server: a file lists itself, a directory lists its children,
-        # and an empty directory has "entries": null.
-        if path in tree and not tree[path].get("isDir"):
-            entries = [tree[path]]
-        else:
-            entries = [
-                entry
-                for child, entry in tree.items()
-                if child != path and posixpath.dirname(child) == path
-            ]
-        return httpx.Response(
-            200,
-            json={"path": path, "entries": entries or None, "count": len(entries)},
-        )
-
-    client = await make_async_client(handler)
+async def test_async_filesystem_stat_describes_directories_themselves(
+    fs_list_handler, fs_tree
+) -> None:
+    client = await make_async_client(fs_list_handler(fs_tree))
     try:
         fs = client.sprite("demo").filesystem("/app")
         data = fs / "data"
@@ -353,6 +329,82 @@ async def test_async_filesystem_stat_describes_directories_themselves() -> None:
         assert (await (data / "a.txt").stat()).size == 3
         assert await (data / "a.txt").is_file() is True
         assert await fs.root.is_dir() is True
+        assert (await fs.root.stat()).is_dir is True
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_filesystem_checks_do_not_read_the_parent(
+    fs_list_handler, fs_tree
+) -> None:
+    # /app can be entered but not listed, like a mode 711 directory.
+    seen: list[str] = []
+    client = await make_async_client(
+        fs_list_handler(fs_tree, denied={"/app"}, seen=seen)
+    )
+    try:
+        data = client.sprite("demo").filesystem("/app") / "data"
+
+        assert await data.exists() is True
+        assert await data.is_dir() is True
+        assert await data.is_file() is False
+        await data.mkdir(exist_ok=True)
+        assert seen == ["/app/data"] * 4
+
+        # Only stat() needs the parent, for the directory's own mode and times.
+        with pytest.raises(PermissionError_) as denied:
+            await data.stat()
+        assert denied.value.path == "/app/data"
+        assert seen[-2:] == ["/app/data", "/app"]
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_filesystem_stat_of_directory_gone_from_parent_listing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        # /app/gone listed as an empty directory, then was removed before its
+        # parent was read.
+        path = request.url.params["path"]
+        return httpx.Response(200, json={"path": path, "entries": None, "count": 0})
+
+    client = await make_async_client(handler)
+    try:
+        gone = client.sprite("demo").filesystem("/app") / "gone"
+
+        with pytest.raises(FileNotFoundError_) as missing:
+            await gone.stat()
+        assert missing.value.path == "/app/gone"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_filesystem_follows_links(fs_list_handler, fs_tree) -> None:
+    links = {
+        "/app/current": "/app/data",
+        "/app/latest.txt": "/app/data/a.txt",
+        "/app/broken": "/app/nowhere",
+    }
+    client = await make_async_client(fs_list_handler(fs_tree, links=links))
+    try:
+        fs = client.sprite("demo").filesystem("/app")
+        current = fs / "current"
+        latest = fs / "latest.txt"
+
+        assert await current.is_dir() is True
+        assert await current.is_file() is False
+        await current.mkdir(exist_ok=True)
+        assert await current.listdir() == ["a.txt"]
+        # The parent's listing has the link, not what it points at.
+        stat = await current.stat()
+        assert (stat.is_dir, stat.mode, stat.size) == (True, "777", len("/app/data"))
+
+        assert await latest.is_file() is True
+        assert await latest.is_dir() is False
+        assert (await latest.stat()).size == 3
+        assert await (fs / "broken").exists() is False
     finally:
         await client.aclose()
 

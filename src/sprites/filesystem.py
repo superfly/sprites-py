@@ -27,6 +27,7 @@ import httpx
 from ._path import _SpritePathBase
 from ._utils import sprite_base_url
 from .exceptions import (
+    ERR_CODE_UNSUPPORTED_ON_SPRITES_2,
     DirectoryNotEmptyError,
     FileNotFoundError_,
     FilesystemError,
@@ -323,6 +324,10 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
                 )
             except FileNotFoundError_:
                 pass
+            except FilesystemError as e:
+                # Sprites 2 can't stat; create the directory anyway.
+                if e.code != ERR_CODE_UNSUPPORTED_ON_SPRITES_2:
+                    raise
 
         # Create directory by writing a .keep file with mkdirParents
         keep_path = self / ".keep"
@@ -333,6 +338,10 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
             keep_path.unlink()
         except FileNotFoundError_:
             pass
+        except FilesystemError as e:
+            # Sprites 2 can't delete files, so the empty .keep stays.
+            if e.code != ERR_CODE_UNSUPPORTED_ON_SPRITES_2:
+                raise
 
     def unlink(self, missing_ok: bool = False) -> None:
         """

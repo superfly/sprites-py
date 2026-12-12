@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Added automations: `Sprite.list_automations`, `get_automation`,
+  `put_automation`, `delete_automation` and `run_automation` (and the
+  `AsyncSprite` equivalents), with the `Automation`, `AutomationTrigger` and
+  `AutomationAction` types. Automations are available on Sprites 2 Sprites.
+- `APIError` now reads the error code and message from nested
+  `{"error": {"code": ..., "message": ...}}` response bodies.
+
 ## 0.8.0
 
 - Added `Sprite.run_code` (and `AsyncSprite.run_code`) to run Python,

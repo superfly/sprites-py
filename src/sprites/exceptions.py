@@ -35,6 +35,10 @@ class NotFoundError(SpriteError):
 ERR_CODE_CREATION_RATE_LIMITED = "sprite_creation_rate_limited"
 ERR_CODE_CONCURRENT_LIMIT_EXCEEDED = "concurrent_sprite_limit_exceeded"
 
+# Error code a Sprites 2 Sprite returns for a Sprites 1 file operation it has no
+# counterpart for, such as stat and delete
+ERR_CODE_UNSUPPORTED_ON_SPRITES_2 = "unsupported_on_sprites_2"
+
 
 class APIError(SpriteError):
     """Structured error response from the Sprites API.

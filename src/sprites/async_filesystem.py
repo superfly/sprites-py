@@ -11,6 +11,7 @@ import httpx
 from ._path import _SpritePathBase
 from ._utils import sprite_base_url
 from .exceptions import (
+    ERR_CODE_UNSUPPORTED_ON_SPRITES_2,
     FileNotFoundError_,
     FilesystemError,
     IsADirectoryError_,
@@ -197,12 +198,20 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
                 )
             except FileNotFoundError_:
                 pass
+            except FilesystemError as e:
+                # Sprites 2 can't stat; create the directory anyway.
+                if e.code != ERR_CODE_UNSUPPORTED_ON_SPRITES_2:
+                    raise
         keep_path = self / ".keep"
         await keep_path.write_bytes(b"", mode=0o644, mkdir_parents=parents)
         try:
             await keep_path.unlink()
         except FileNotFoundError_:
             pass
+        except FilesystemError as e:
+            # Sprites 2 can't delete files, so the empty .keep stays.
+            if e.code != ERR_CODE_UNSUPPORTED_ON_SPRITES_2:
+                raise
 
     async def unlink(self, missing_ok: bool = False) -> None:
         """Remove a remote file.

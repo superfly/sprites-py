@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from sprites.exceptions import FileNotFoundError_
+from sprites.exceptions import FileNotFoundError_, FilesystemError
 
 
 def test_sprite_filesystem_builds_pathlike_objects(make_mock_client) -> None:
@@ -177,3 +177,116 @@ def test_filesystem_exists_and_missing_ok_handle_not_found(make_mock_client) -> 
         missing.unlink()
 
     assert len(delete_requests) == 2
+
+
+def test_mkdir_goes_on_when_sprites_2_cannot_stat_or_delete(make_mock_client) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(
+            (request.method, request.url.path, request.url.params.get("path"))
+        )
+        if request.url.path.endswith("/write"):
+            return httpx.Response(200)
+        operation = request.url.path.rsplit("/", 1)[-1]
+        return httpx.Response(
+            409,
+            json={
+                "error": f"{request.method} /fs/{operation} is not supported on Sprites 2",
+                "code": "unsupported_on_sprites_2",
+            },
+        )
+
+    client = make_mock_client(handler)
+    data = client.sprite("demo").filesystem("/app") / "data"
+
+    data.mkdir(parents=True, exist_ok=True)
+    data.mkdir()
+
+    assert requests == [
+        ("GET", "/v1/sprites/demo/fs/list", "/app/data"),
+        ("PUT", "/v1/sprites/demo/fs/write", "/app/data/.keep"),
+        ("DELETE", "/v1/sprites/demo/fs/delete", "/app/data/.keep"),
+        ("PUT", "/v1/sprites/demo/fs/write", "/app/data/.keep"),
+        ("DELETE", "/v1/sprites/demo/fs/delete", "/app/data/.keep"),
+    ]
+
+
+OTHER_CONFLICTS = [
+    pytest.param({"json": {"error": "conflict", "code": "other"}}, "other", id="code"),
+    pytest.param(
+        {
+            "json": {
+                "error": "GET /fs/list is not supported on Sprites 2",
+                "code": "unsupported_on_sprites_2_v2",
+            }
+        },
+        "unsupported_on_sprites_2_v2",
+        id="near-miss",
+    ),
+    pytest.param({"json": {"error": "conflict"}}, "", id="empty-code"),
+    pytest.param({"text": "conflict"}, None, id="not-json"),
+]
+
+
+@pytest.mark.parametrize(
+    ("failing", "operation"), [("/list", "stat"), ("/delete", "unlink")]
+)
+@pytest.mark.parametrize(("body", "code"), OTHER_CONFLICTS)
+def test_mkdir_raises_other_conflicts(
+    make_mock_client, failing: str, operation: str, body: dict, code
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/write"):
+            return httpx.Response(200)
+        if request.url.path.endswith(failing):
+            return httpx.Response(409, **body)
+        return httpx.Response(404, json={"error": "missing"})
+
+    client = make_mock_client(handler)
+    data = client.sprite("demo").filesystem("/app") / "data"
+
+    with pytest.raises(FilesystemError) as excinfo:
+        data.mkdir(exist_ok=True)
+
+    assert excinfo.value.code == code
+    assert excinfo.value.operation == operation
+
+
+def test_mkdir_exist_ok_still_raises_when_path_is_a_file(make_mock_client) -> None:
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path.endswith("/list"):
+            return httpx.Response(200, json={"entries": [{"isDir": False}]})
+        raise AssertionError(f"Unexpected filesystem path: {request.url.path}")
+
+    client = make_mock_client(handler)
+    data = client.sprite("demo").filesystem("/app") / "data"
+
+    with pytest.raises(FilesystemError, match="exists but is not a directory"):
+        data.mkdir(exist_ok=True)
+
+    assert paths == ["/v1/sprites/demo/fs/list"]
+
+
+def test_mkdir_treats_404s_as_missing(make_mock_client) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, request.url.path))
+        if request.url.path.endswith("/write"):
+            return httpx.Response(200)
+        return httpx.Response(404, json={"error": "missing"})
+
+    client = make_mock_client(handler)
+    data = client.sprite("demo").filesystem("/app") / "data"
+
+    data.mkdir(parents=True, exist_ok=True)
+
+    assert requests == [
+        ("GET", "/v1/sprites/demo/fs/list"),
+        ("PUT", "/v1/sprites/demo/fs/write"),
+        ("DELETE", "/v1/sprites/demo/fs/delete"),
+    ]

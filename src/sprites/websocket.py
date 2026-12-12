@@ -12,7 +12,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from sprites._signals import signal_headers
-from sprites._utils import quote_path_segment, websocket_base_url
+from sprites._utils import quote_path_segment, stdin_chunks, websocket_base_url
 from sprites.exceptions import NetworkError, SpriteError, parse_api_error
 
 if TYPE_CHECKING:
@@ -286,15 +286,19 @@ class WSCommand:
             pass
 
     async def _write_stdin(self, data: bytes) -> None:
-        """Write data to stdin stream."""
+        """Write data to stdin stream, one message per STDIN_CHUNK_SIZE piece.
+
+        Each send waits for the socket's write buffer to drain, so large
+        writes don't queue unbounded memory.
+        """
         if self.ws is None:
             return
 
-        if self.cmd.tty:
-            await self.ws.send(data)
-        else:
-            message = bytes([StreamID.STDIN]) + data
-            await self.ws.send(message)
+        for chunk in stdin_chunks(data):
+            if self.cmd.tty:
+                await self.ws.send(chunk)
+            else:
+                await self.ws.send(bytes([StreamID.STDIN]) + chunk)
 
     async def _send_stdin_eof(self) -> None:
         """Send stdin EOF marker."""

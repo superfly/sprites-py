@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 from urllib.parse import quote
 
 from .types import SpriteInfo, URLSettings
+
+# Most stdin bytes sent in one WebSocket message. The API closes the exec
+# socket with 1009 when a message is too large: Sprites 1 allows 16 MiB per
+# message, and Sprites 2 allows 1 MiB per frame including the frame header.
+# Half of the smaller limit leaves room for the StreamID byte and framing.
+STDIN_CHUNK_SIZE = 512 * 1024
+
+
+def stdin_chunks(data: bytes) -> Iterator[bytes]:
+    """Split stdin into pieces of at most STDIN_CHUNK_SIZE bytes, in order.
+
+    Empty data yields one empty piece, so a write still sends one message.
+    """
+    view = memoryview(data)
+    yield bytes(view[:STDIN_CHUNK_SIZE])
+    for offset in range(STDIN_CHUNK_SIZE, len(view), STDIN_CHUNK_SIZE):
+        yield bytes(view[offset : offset + STDIN_CHUNK_SIZE])
 
 
 def quote_path_segment(value: str) -> str:

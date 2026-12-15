@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed `stat()`, `exists()`, `is_dir()`, `is_file()` and `mkdir(exist_ok=True)`
+  on directories, which described a directory's first child instead of the
+  directory, and reported an empty directory as missing. A link to a directory
+  counts as a directory. `iterdir()` and `listdir()` no longer raise `TypeError`
+  on an empty directory.
+
 ## 0.9.0
 
 - Added automations: `Sprite.list_automations`, `get_automation`,

@@ -2,8 +2,8 @@
 Sprites SDK for Python
 
 A Python SDK for interacting with the Sprites API, providing sprite management,
-command execution, filesystem access, checkpoints, services, network policy
-management, and optional control-mode WebSocket multiplexing.
+command execution, filesystem access, checkpoints, services, network policy,
+automations, and optional control-mode WebSocket multiplexing.
 
 Usage:
     from sprites import SpritesClient
@@ -44,6 +44,9 @@ from .exceptions import (
 from .filesystem import SpriteFilesystem, SpritePath
 from .sprite import Sprite
 from .types import (
+    Automation,
+    AutomationAction,
+    AutomationTrigger,
     Checkpoint,
     ClientOptions,
     DirEntry,
@@ -68,7 +71,7 @@ from .types import (
     URLSettings,
 )
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 __all__ = [
     # Main classes
@@ -119,6 +122,9 @@ __all__ = [
     "ServiceLogEvent",
     "PolicyRule",
     "NetworkPolicy",
+    "Automation",
+    "AutomationAction",
+    "AutomationTrigger",
     "FileStat",
     "DirEntry",
     # Version

@@ -27,6 +27,7 @@ from sprites.exceptions import (
     AuthenticationError,
     ExitError,
     FileNotFoundError_,
+    FilesystemError,
     NotFoundError,
     PermissionError_,
     TimeoutError,
@@ -407,6 +408,129 @@ async def test_async_filesystem_follows_links(fs_list_handler, fs_tree) -> None:
         assert await (fs / "broken").exists() is False
     finally:
         await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_mkdir_goes_on_when_sprites_2_cannot_stat_or_delete() -> None:
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        if request.url.path.endswith("/fs/write"):
+            return httpx.Response(200)
+        operation = request.url.path.rsplit("/", 1)[-1]
+        return httpx.Response(
+            409,
+            json={
+                "error": f"{request.method} /fs/{operation} is not supported on Sprites 2",
+                "code": "unsupported_on_sprites_2",
+            },
+        )
+
+    client = await make_async_client(handler)
+    try:
+        data = client.sprite("demo").filesystem("/app") / "data"
+        await data.mkdir(parents=True, exist_ok=True)
+    finally:
+        await client.aclose()
+
+    assert seen == [
+        ("GET", "/v1/sprites/demo/fs/list"),
+        ("PUT", "/v1/sprites/demo/fs/write"),
+        ("DELETE", "/v1/sprites/demo/fs/delete"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failing", "operation"), [("/fs/list", "stat"), ("/fs/delete", "unlink")]
+)
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        pytest.param(
+            {"json": {"error": "conflict", "code": "other"}}, "other", id="code"
+        ),
+        pytest.param(
+            {
+                "json": {
+                    "error": "GET /fs/list is not supported on Sprites 2",
+                    "code": "unsupported_on_sprites_2_v2",
+                }
+            },
+            "unsupported_on_sprites_2_v2",
+            id="near-miss",
+        ),
+        pytest.param({"json": {"error": "conflict"}}, "", id="empty-code"),
+        pytest.param({"text": "conflict"}, None, id="not-json"),
+    ],
+)
+async def test_async_mkdir_raises_other_conflicts(
+    failing: str, operation: str, body: dict, code
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/fs/write"):
+            return httpx.Response(200)
+        if request.url.path.endswith(failing):
+            return httpx.Response(409, **body)
+        return httpx.Response(404, json={"error": "missing"})
+
+    client = await make_async_client(handler)
+    try:
+        data = client.sprite("demo").filesystem("/app") / "data"
+        with pytest.raises(FilesystemError) as excinfo:
+            await data.mkdir(exist_ok=True)
+    finally:
+        await client.aclose()
+
+    assert excinfo.value.code == code
+    assert excinfo.value.operation == operation
+
+
+@pytest.mark.asyncio
+async def test_async_mkdir_treats_404s_as_missing() -> None:
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        if request.url.path.endswith("/fs/write"):
+            return httpx.Response(200)
+        return httpx.Response(404, json={"error": "missing"})
+
+    client = await make_async_client(handler)
+    try:
+        data = client.sprite("demo").filesystem("/app") / "data"
+        await data.mkdir(parents=True, exist_ok=True)
+    finally:
+        await client.aclose()
+
+    assert seen == [
+        ("GET", "/v1/sprites/demo/fs/list"),
+        ("PUT", "/v1/sprites/demo/fs/write"),
+        ("DELETE", "/v1/sprites/demo/fs/delete"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_async_mkdir_exist_ok_still_raises_when_path_is_a_file() -> None:
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path.endswith("/fs/list"):
+            entry = {"path": "/app/data", "isDir": False}
+            return httpx.Response(200, json={"entries": [entry]})
+        raise AssertionError(f"unexpected request: {request.method} {request.url}")
+
+    client = await make_async_client(handler)
+    try:
+        data = client.sprite("demo").filesystem("/app") / "data"
+        with pytest.raises(FilesystemError, match="exists but is not a directory"):
+            await data.mkdir(exist_ok=True)
+    finally:
+        await client.aclose()
+
+    assert seen == ["/v1/sprites/demo/fs/list"]
 
 
 @pytest.mark.asyncio

@@ -223,6 +223,47 @@ class NetworkPolicy:
     rules: List[PolicyRule] = field(default_factory=list)
 
 
+@dataclass
+class AutomationTrigger:
+    """When an automation runs. Only cron triggers exist today."""
+
+    expression: str  # Five cron fields, e.g. "0 9 * * MON-FRI"
+    timezone: Optional[str] = None  # IANA zone; the API defaults to "UTC"
+    type: str = "cron"
+
+
+@dataclass
+class AutomationAction:
+    """What an automation does when it runs."""
+
+    type: str = "wake"  # "wake" or "exec"
+    argv: Optional[List[str]] = None  # Required for exec
+    after: Optional[str] = None  # Exec only: "none", "sleep_if_woken" or "sleep"
+    timeout: Optional[int] = None  # Seconds, 1-86400
+
+
+@dataclass
+class Automation:
+    """A named, scheduled action stored on a sprite."""
+
+    id: str
+    name: str
+    when: AutomationTrigger
+    action: AutomationAction
+    enabled: bool
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    next_run_at: Optional[datetime] = None
+    next_runs: List[datetime] = field(default_factory=list)
+    last_scheduled_at: Optional[datetime] = None
+    last_triggered_at: Optional[datetime] = None
+    last_skipped_at: Optional[datetime] = None
+    last_skip_reason: Optional[str] = None
+    last_finished_at: Optional[datetime] = None
+    last_exit_code: Optional[int] = None
+    last_error: Optional[str] = None
+
+
 # Filesystem types
 
 

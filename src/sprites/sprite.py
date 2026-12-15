@@ -15,6 +15,9 @@ from .exceptions import (
     SpriteError,
 )
 from .types import (
+    Automation,
+    AutomationAction,
+    AutomationTrigger,
     Checkpoint,
     NetworkPolicy,
     PolicyRule,
@@ -661,6 +664,89 @@ class Sprite:
             raise SpriteError(
                 f"Failed to update network policy (status {response.status_code}): {response.text}"
             )
+
+    # ========== Automations API ==========
+
+    def list_automations(self) -> List[Automation]:
+        """
+        List this sprite's automations.
+
+        Returns:
+            List of Automation objects
+        """
+        from .automations import list_automations
+
+        return list_automations(self)
+
+    def get_automation(self, automation_name: str) -> Automation:
+        """
+        Get an automation, including its next run times and last outcome.
+
+        Args:
+            automation_name: Automation name
+
+        Returns:
+            Automation object
+        """
+        from .automations import get_automation
+
+        return get_automation(self, automation_name)
+
+    def put_automation(
+        self,
+        automation_name: str,
+        *,
+        when: Optional[AutomationTrigger] = None,
+        action: Optional[AutomationAction] = None,
+        enabled: Optional[bool] = None,
+    ) -> Automation:
+        """
+        Create an automation, or update the one with this name.
+
+        Omitted fields keep their current values; a supplied when or action
+        replaces the whole object.
+
+        Args:
+            automation_name: Automation name
+            when: Trigger; required when creating
+            action: Action; new automations default to wake
+            enabled: False pauses scheduled runs; new automations are enabled
+
+        Returns:
+            The saved Automation
+        """
+        from .automations import put_automation
+
+        return put_automation(
+            self, automation_name, when=when, action=action, enabled=enabled
+        )
+
+    def delete_automation(self, automation_name: str) -> None:
+        """
+        Delete an automation.
+
+        Args:
+            automation_name: Automation name
+        """
+        from .automations import delete_automation
+
+        delete_automation(self, automation_name)
+
+    def run_automation(self, automation_name: str) -> Automation:
+        """
+        Run an automation now without moving its schedule.
+
+        Returns once the run is accepted; read the automation for the outcome.
+
+        Args:
+            automation_name: Automation name
+
+        Returns:
+            The Automation as of acceptance
+        """
+        from .automations import run_automation
+
+        return run_automation(self, automation_name)
 
     # ========== Control Connection API ==========
 

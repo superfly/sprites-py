@@ -13,7 +13,7 @@ from websockets.protocol import State
 
 from sprites._interfaces import ClientLike, SpriteLike
 from sprites._signals import signal_headers
-from sprites._utils import quote_path_segment, websocket_base_url
+from sprites._utils import quote_path_segment, stdin_chunks, websocket_base_url
 
 # Control envelope protocol constants (must match server's pkg/wss)
 CONTROL_PREFIX = "control:"
@@ -52,6 +52,8 @@ class OpConn:
         self.exit_code = -1
         self.received_exit = False
         self._done_event = asyncio.Event()
+        # Keeps each write's chunks together when writes run concurrently.
+        self._write_lock = asyncio.Lock()
 
         # Output buffers
         self._stdout_buffer: bytearray = bytearray()
@@ -65,25 +67,40 @@ class OpConn:
     async def write(self, data: bytes) -> None:
         """Write data to the operation (stdin).
 
+        Data is sent as one message per STDIN_CHUNK_SIZE piece, and each send
+        waits for the socket's write buffer to drain.
+
         Args:
             data: Data to write
+
+        Raises:
+            RuntimeError: If the operation is closed, including partway
+                through a write after some pieces were sent.
         """
         if self.closed:
             raise RuntimeError("Operation closed")
 
-        if self.tty:
-            # PTY mode - send raw data
-            await self.cc._send_data(data)
-        else:
-            # Non-PTY mode - prepend stream ID
-            message = bytes([StreamID.STDIN]) + data
-            await self.cc._send_data(message)
+        async with self._write_lock:
+            for chunk in stdin_chunks(data):
+                # Stop if the operation ends mid-write, so leftover stdin never
+                # reaches a later operation on the same pooled connection.
+                if self.closed:
+                    raise RuntimeError("Operation closed")
+                if self.tty:
+                    # PTY mode - send raw data
+                    await self.cc._send_data(chunk)
+                else:
+                    # Non-PTY mode - prepend stream ID
+                    await self.cc._send_data(bytes([StreamID.STDIN]) + chunk)
 
     async def send_eof(self) -> None:
-        """Send stdin EOF."""
+        """Send stdin EOF, after any write still in progress."""
         if self.closed or self.tty:
             return
-        await self.cc._send_data(bytes([StreamID.STDIN_EOF]))
+        async with self._write_lock:
+            if self.closed:
+                return
+            await self.cc._send_data(bytes([StreamID.STDIN_EOF]))
 
     async def resize(self, cols: int, rows: int) -> None:
         """Send resize control message (TTY only).

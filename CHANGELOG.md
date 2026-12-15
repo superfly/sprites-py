@@ -8,6 +8,19 @@
   counts as a directory. `iterdir()` and `listdir()` no longer raise `TypeError`
   on an empty directory.
 
+## 0.9.0
+
+- Added automations: `Sprite.list_automations`, `get_automation`,
+  `put_automation`, `delete_automation` and `run_automation` (and the
+  `AsyncSprite` equivalents), with the `Automation`, `AutomationTrigger` and
+  `AutomationAction` types. Automations are available on Sprites 2 Sprites.
+- `APIError` now reads the error code and message from nested
+  `{"error": {"code": ..., "message": ...}}` response bodies.
+- Exec stdin is now sent in 512 KiB WebSocket messages, so writes over 1 MiB
+  work on Sprites 2 Sprites.
+- `mkdir` keeps working on Sprites 2 Sprites when the server answers its stat
+  or `.keep` delete with `unsupported_on_sprites_2`.
+
 ## 0.8.0
 
 - Added `Sprite.run_code` (and `AsyncSprite.run_code`) to run Python,

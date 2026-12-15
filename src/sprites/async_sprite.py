@@ -9,6 +9,12 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 import httpx
 
 from ._utils import parse_sprite_info, quote_path_segment, sprite_base_url
+from .automations import (
+    automation_payload,
+    automations_url,
+    check_automation_response,
+    parse_automation,
+)
 from .checkpoint import (
     CHECKPOINT_TIMEOUT,
     CheckpointStream,
@@ -18,6 +24,9 @@ from .checkpoint import (
 from .exceptions import APIError, NetworkError, NotFoundError, SpriteError
 from .services import ServiceStream, _parse_service_with_state, _parse_stream_response
 from .types import (
+    Automation,
+    AutomationAction,
+    AutomationTrigger,
     Checkpoint,
     NetworkPolicy,
     PolicyRule,
@@ -667,6 +676,101 @@ class AsyncSprite:
             raise SpriteError(
                 f"Failed to update network policy (status {response.status_code}): {response.text}"
             )
+
+    async def list_automations(self) -> List[Automation]:
+        """List this sprite's automations."""
+        response = await self._automation_request(
+            "GET", automations_url(self.client.base_url, self.name), "list automations"
+        )
+        return [parse_automation(item) for item in response.json().get("data", [])]
+
+    async def get_automation(self, automation_name: str) -> Automation:
+        """Get an automation, including its next run times and last outcome.
+
+        Args:
+            automation_name: Automation name.
+
+        Returns:
+            The automation.
+        """
+        response = await self._automation_request(
+            "GET",
+            automations_url(self.client.base_url, self.name, automation_name),
+            "get automation",
+        )
+        return parse_automation(response.json()["data"])
+
+    async def put_automation(
+        self,
+        automation_name: str,
+        *,
+        when: Optional[AutomationTrigger] = None,
+        action: Optional[AutomationAction] = None,
+        enabled: Optional[bool] = None,
+    ) -> Automation:
+        """Create an automation, or update the one with this name.
+
+        Omitted fields keep their current values; a supplied ``when`` or
+        ``action`` replaces the whole object.
+
+        Args:
+            automation_name: Automation name.
+            when: Trigger; required when creating.
+            action: Action; new automations default to wake.
+            enabled: False pauses scheduled runs; new automations are enabled.
+
+        Returns:
+            The saved automation.
+        """
+        response = await self._automation_request(
+            "PUT",
+            automations_url(self.client.base_url, self.name, automation_name),
+            "save automation",
+            json=automation_payload(when, action, enabled),
+        )
+        return parse_automation(response.json()["data"])
+
+    async def delete_automation(self, automation_name: str) -> None:
+        """Delete an automation.
+
+        Args:
+            automation_name: Automation name.
+        """
+        await self._automation_request(
+            "DELETE",
+            automations_url(self.client.base_url, self.name, automation_name),
+            "delete automation",
+        )
+
+    async def run_automation(self, automation_name: str) -> Automation:
+        """Run an automation now without moving its schedule.
+
+        Returns once the run is accepted; read the automation for the outcome.
+
+        Args:
+            automation_name: Automation name.
+
+        Returns:
+            The automation as of acceptance.
+        """
+        url = automations_url(self.client.base_url, self.name, automation_name)
+        response = await self._automation_request(
+            "POST", f"{url}/run", "run automation"
+        )
+        return parse_automation(response.json()["data"])
+
+    async def _automation_request(
+        self, method: str, url: str, operation: str, **kwargs: Any
+    ) -> httpx.Response:
+        """Send an automation request and raise APIError unless it succeeds."""
+        try:
+            response = await self.client._client.request(
+                method, url, headers=self._headers(), **kwargs
+            )
+        except httpx.RequestError as exc:
+            raise APIError(f"Failed to {operation}: {exc}") from exc
+        check_automation_response(response, operation)
+        return response
 
     def use_control_mode(self) -> bool:
         """Return whether multiplexed control mode is enabled and supported."""

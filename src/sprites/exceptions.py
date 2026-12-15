@@ -35,6 +35,10 @@ class NotFoundError(SpriteError):
 ERR_CODE_CREATION_RATE_LIMITED = "sprite_creation_rate_limited"
 ERR_CODE_CONCURRENT_LIMIT_EXCEEDED = "concurrent_sprite_limit_exceeded"
 
+# Error code a Sprites 2 Sprite returns for a Sprites 1 file operation it has no
+# counterpart for, such as stat and delete
+ERR_CODE_UNSUPPORTED_ON_SPRITES_2 = "unsupported_on_sprites_2"
+
 
 class APIError(SpriteError):
     """Structured error response from the Sprites API.
@@ -168,6 +172,10 @@ def parse_api_error(
             data: dict[str, Any] = json.loads(body)
             error_code = data.get("error")
             message = data.get("message", "")
+            # Newer endpoints nest the code and message in an error object.
+            if isinstance(error_code, dict):
+                message = message or error_code.get("message", "")
+                error_code = error_code.get("code")
             limit = data.get("limit")
             window_seconds = data.get("window_seconds")
             retry_after_seconds = data.get("retry_after_seconds")

@@ -296,6 +296,11 @@ async def test_async_filesystem_uses_async_transport_and_path_types() -> None:
         assert isinstance(path, AsyncSpritePath)
         assert isinstance(path.parent / path.name, AsyncSpritePath)
 
+        relative = path.relative_to("/app")
+        assert isinstance(relative, AsyncSpritePath)
+        assert str(relative) == "note.txt"
+        assert (fs / "/backup") / relative == fs / "/backup/note.txt"
+
         await path.write_text("hello")
         assert await path.read_text() == "hello"
         assert await path.is_file()
@@ -307,6 +312,99 @@ async def test_async_filesystem_uses_async_transport_and_path_types() -> None:
 
     assert ("PUT", "/v1/sprites/demo/fs/write") in seen
     assert ("GET", "/v1/sprites/demo/fs/read") in seen
+
+
+@pytest.mark.asyncio
+async def test_async_relative_to_joins_with_relative_working_dir() -> None:
+    client = await make_async_client(lambda request: httpx.Response(500))
+    try:
+        fs = client.sprite("demo").filesystem("work")
+        relative = (fs / "/src/file").relative_to("/src")
+        resolved = fs / relative
+        assert str(resolved) == "work/file"
+        assert resolved == fs / "file"
+
+        destination = (fs / "dst") / relative
+        assert str(destination.parent) == "work/dst"
+        assert str(destination / "child") == "work/dst/file/child"
+        assert str(destination.with_name("other")) == "work/dst/other"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_string_target_with_relative_working_dir() -> None:
+    client = await make_async_client(lambda request: httpx.Response(200))
+    try:
+        fs = client.sprite("demo").filesystem("work")
+        source = fs / "src"
+        assert str(await source.copy_to("other")) == "work/work/other"
+        assert str(await source.rename("other")) == "work/work/other"
+        assert str(await source.replace("other")) == "work/work/other"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_relative_to_with_string_on_left() -> None:
+    client = await make_async_client(lambda request: httpx.Response(500))
+    try:
+        fs = client.sprite("demo").filesystem(".")
+        relative = (fs / "/src/file").relative_to("/src")
+        assert str("/backup" / relative) == "/backup/file"
+
+        for path in ("../report", "../../report"):
+            outside = (fs / path).relative_to(".")
+            rebased = (fs / "/backup") / outside
+            assert str("/archive" / rebased) == f"/backup/{path}"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_relative_to_source_with_string_target() -> None:
+    client = await make_async_client(lambda request: httpx.Response(200))
+    try:
+        sprite = client.sprite("demo")
+        fs = sprite.filesystem("work")
+        relative = (fs / "/src/file").relative_to("/src")
+        assert str(await relative.copy_to("other")) == "work/other"
+        assert str(await relative.rename("other")) == "work/other"
+        assert str(await relative.replace("other")) == "work/other"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_relative_to_rebased_on_another_filesystem() -> None:
+    client = await make_async_client(lambda request: httpx.Response(500))
+    try:
+        sprite = client.sprite("demo")
+        fs = sprite.filesystem("work")
+        relative = (fs / "/src/file").relative_to("/src")
+        rebased = (fs / "dst") / relative
+        receiving = sprite.filesystem("/backup")
+        assert str(receiving / rebased) == "/backup/work/dst/file"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_relative_to_copy_and_rename_destinations() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["dest"] == "work/dst/file"
+        return httpx.Response(200)
+
+    client = await make_async_client(handler)
+    try:
+        fs = client.sprite("demo").filesystem("work")
+        source = fs / "/src/file"
+        destination = (fs / "dst") / source.relative_to("/src")
+        assert fs / destination == destination
+        assert str(await source.copy_to(destination)) == "work/dst/file"
+        assert str(await source.rename(destination)) == "work/dst/file"
+    finally:
+        await client.aclose()
 
 
 @pytest.mark.asyncio
@@ -327,6 +425,9 @@ async def test_async_filesystem_stat_describes_directories_themselves(
         assert await empty.is_dir() is True
         assert await empty.listdir() == []
         assert await data.listdir() == ["a.txt"]
+        (child,) = [p async for p in data.relative_to(fs.cwd).iterdir()]
+        assert str(child) == "data/a.txt"
+        assert (await child.stat()).size == 3
         assert (await (data / "a.txt").stat()).size == 3
         assert await (data / "a.txt").is_file() is True
         assert await fs.root.is_dir() is True

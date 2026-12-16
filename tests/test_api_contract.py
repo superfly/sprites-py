@@ -149,6 +149,7 @@ def test_destroy_sprite_uses_delete_endpoint() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "DELETE"
         assert request.url.path == "/v1/sprites/demo"
+        assert request.headers["Sprites-Delete-Policy"] == "require-existing"
         return httpx.Response(204)
 
     client = make_client(handler)

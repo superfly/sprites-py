@@ -356,7 +356,10 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
         for entry in self._list("iterdir").get("entries") or []:
             entry_name = entry.get("name", "")
             if entry_name:
-                yield SpritePath(self._fs, posixpath.join(self._path, entry_name))
+                if self._origin:
+                    yield self / entry_name
+                else:
+                    yield SpritePath(self._fs, posixpath.join(self._path, entry_name))
 
     def listdir(self) -> List[str]:
         """
@@ -518,7 +521,9 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
         if not response.is_success:
             self._handle_error(response, "rename")
 
-        return SpritePath(self._fs, target_path)
+        return self._target_result(
+            target, target_path, SpritePath(self._fs, target_path)
+        )
 
     def replace(self, target: Union[str, "SpritePath"]) -> "SpritePath":
         """
@@ -576,7 +581,9 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
         if not response.is_success:
             self._handle_error(response, "copy")
 
-        return SpritePath(self._fs, target_path)
+        return self._target_result(
+            target, target_path, SpritePath(self._fs, target_path)
+        )
 
     def chmod(self, mode: int, recursive: bool = False) -> None:
         """
@@ -652,7 +659,7 @@ class SpriteFilesystem:
     def __truediv__(self, path: Union[str, SpritePath]) -> SpritePath:
         """Support fs / "path" syntax."""
         if isinstance(path, SpritePath):
-            return SpritePath(self, path._path)
+            return SpritePath(self, path._lexical)._from_operand(path)
         return SpritePath(self, path)
 
     def __repr__(self) -> str:

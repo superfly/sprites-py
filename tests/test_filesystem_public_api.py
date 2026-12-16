@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import httpx
 import pytest
@@ -29,6 +30,75 @@ def test_sprite_filesystem_builds_pathlike_objects(make_mock_client) -> None:
     assert str(path.with_name("other.txt")) == "/app/logs/other.txt"
     assert str(path.with_stem("server")) == "/app/logs/server.log"
     assert str(path.with_suffix(".txt")) == "/app/logs/app.txt"
+
+
+def test_relative_to_preserves_the_destination(make_mock_client) -> None:
+    client = make_mock_client(lambda request: httpx.Response(500))
+    fs = client.sprite("demo").filesystem("/app")
+    logs = fs / "/var/log"
+    relative = (logs / "server/app.log").relative_to(logs)
+
+    assert str(relative) == os.fspath(relative) == "server/app.log"
+    assert repr(relative) == "SpritePath('server/app.log')"
+    assert not relative.is_absolute()
+    assert (fs / "/backup") / relative == fs / "/backup/server/app.log"
+    assert str(relative.parent / "other.log") == "server/other.log"
+    assert str(relative.with_name("other.log")) == "server/other.log"
+    assert str("/backup" / relative.with_suffix(".txt")) == "/backup/server/app.txt"
+    assert relative.parts == ("server", "app.log")
+    assert relative != fs / "server/app.log"
+    assert hash(relative) == hash("server/app.log")
+    assert relative == (fs / "server/app.log").relative_to(fs.cwd)
+    same = logs.relative_to("/var/log/")
+    assert str(same) == "."
+    assert same.name == ""
+    assert same.parts == ()
+    assert same.parents == []
+    assert [str(p) for p in relative.parents] == ["server", "."]
+    backup = client.sprite("demo").filesystem("/backup")
+    assert str(backup / relative) == "/backup/server/app.log"
+    with pytest.raises(ValueError):
+        logs.relative_to("/var/lo")
+
+
+def test_relative_to_distinguishes_posix_roots(make_mock_client) -> None:
+    client = make_mock_client(lambda request: httpx.Response(500))
+    fs = client.sprite("demo").filesystem()
+    path = fs / "//server/file"
+
+    assert path.is_relative_to("//server/./")
+    assert str(path.relative_to("//server/./")) == "file"
+    assert str((fs / "//backup") / path.relative_to("//server")) == "//backup/file"
+    assert not path.is_relative_to("/")
+    with pytest.raises(ValueError):
+        path.relative_to("/")
+
+
+def test_relative_to_rebases_once_with_relative_working_dir(make_mock_client) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["path"] == "work/dst/file"
+        return httpx.Response(200, content=b"data")
+
+    fs = make_mock_client(handler).sprite("demo").filesystem("work")
+    relative = (fs / "data/file").relative_to(fs / "data")
+    destination = (fs / "dst") / relative
+    assert destination.read_bytes() == b"data"
+    assert fs / destination == destination
+
+    outside = (fs / "../../report").relative_to(".")
+    assert str((fs / "/backup") / outside) == "/backup/../report"
+
+
+def test_relative_to_copy_and_rename_destinations(make_mock_client) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["dest"] == "work/dst/file"
+        return httpx.Response(200)
+
+    fs = make_mock_client(handler).sprite("demo").filesystem("work")
+    source = fs / "/src/file"
+    destination = (fs / "dst") / source.relative_to("/src")
+    assert str(source.copy_to(destination)) == "work/dst/file"
+    assert str(source.rename(destination)) == "work/dst/file"
 
 
 def test_filesystem_operations_use_current_api_shape(make_mock_client) -> None:
@@ -195,6 +265,9 @@ def test_filesystem_stat_describes_directories_themselves(
     assert empty.is_dir() is True
     assert empty.listdir() == []
     assert data.listdir() == ["a.txt"]
+    (child,) = data.relative_to(fs.cwd).iterdir()
+    assert str(child) == "data/a.txt"
+    assert child.stat().size == 3
     assert (data / "a.txt").stat().size == 3
     assert (data / "a.txt").is_file() is True
     assert fs.root.is_dir() is True

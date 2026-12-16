@@ -315,6 +315,34 @@ async def test_async_filesystem_uses_async_transport_and_path_types() -> None:
 
 
 @pytest.mark.asyncio
+async def test_async_relative_to_source_with_string_target() -> None:
+    client = await make_async_client(lambda request: httpx.Response(200))
+    try:
+        sprite = client.sprite("demo")
+        fs = sprite.filesystem("work")
+        relative = (fs / "/src/file").relative_to("/src")
+        assert str(await relative.copy_to("other")) == "work/other"
+        assert str(await relative.rename("other")) == "work/other"
+        assert str(await relative.replace("other")) == "work/other"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_relative_to_rebased_on_another_filesystem() -> None:
+    client = await make_async_client(lambda request: httpx.Response(500))
+    try:
+        sprite = client.sprite("demo")
+        fs = sprite.filesystem("work")
+        relative = (fs / "/src/file").relative_to("/src")
+        rebased = (fs / "dst") / relative
+        receiving = sprite.filesystem("/backup")
+        assert str(receiving / rebased) == "/backup/work/dst/file"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_async_relative_to_copy_and_rename_destinations() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert json.loads(request.content)["dest"] == "work/dst/file"

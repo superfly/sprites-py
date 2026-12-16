@@ -89,6 +89,26 @@ def test_relative_to_rebases_once_with_relative_working_dir(make_mock_client) ->
     assert str((fs / "/backup") / outside) == "/backup/../report"
 
 
+def test_relative_to_source_with_string_target(make_mock_client) -> None:
+    client = make_mock_client(lambda request: httpx.Response(200))
+    sprite = client.sprite("demo")
+    fs = sprite.filesystem("work")
+    relative = (fs / "/src/file").relative_to("/src")
+    assert str(relative.copy_to("other")) == "work/other"
+    assert str(relative.rename("other")) == "work/other"
+    assert str(relative.replace("other")) == "work/other"
+
+
+def test_relative_to_rebased_on_another_filesystem(make_mock_client) -> None:
+    client = make_mock_client(lambda request: httpx.Response(500))
+    sprite = client.sprite("demo")
+    fs = sprite.filesystem("work")
+    relative = (fs / "/src/file").relative_to("/src")
+    rebased = (fs / "dst") / relative
+    receiving = sprite.filesystem("/backup")
+    assert str(receiving / rebased) == "/backup/work/dst/file"
+
+
 def test_relative_to_copy_and_rename_destinations(make_mock_client) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert json.loads(request.content)["dest"] == "work/dst/file"

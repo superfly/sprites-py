@@ -313,7 +313,10 @@ class SpritesClient:
         try:
             response = self._client.delete(
                 self._sprite_url(name),
-                headers=self._headers(),
+                headers={
+                    **self._headers(),
+                    "Sprites-Delete-Policy": "require-existing",
+                },
             )
         except httpx.RequestError as e:
             raise NetworkError(f"Network error deleting sprite: {e}")

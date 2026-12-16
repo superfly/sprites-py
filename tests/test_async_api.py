@@ -120,6 +120,7 @@ async def test_async_client_lifecycle_and_pagination() -> None:
             }
             return httpx.Response(201, json={"name": "demo", "status": "cold"})
         if request.method == "DELETE":
+            assert request.headers["Sprites-Delete-Policy"] == "require-existing"
             return httpx.Response(204)
 
         pages += 1

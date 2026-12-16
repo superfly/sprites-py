@@ -315,6 +315,53 @@ async def test_async_filesystem_uses_async_transport_and_path_types() -> None:
 
 
 @pytest.mark.asyncio
+async def test_async_relative_to_joins_with_relative_working_dir() -> None:
+    client = await make_async_client(lambda request: httpx.Response(500))
+    try:
+        fs = client.sprite("demo").filesystem("work")
+        relative = (fs / "/src/file").relative_to("/src")
+        resolved = fs / relative
+        assert str(resolved) == "work/file"
+        assert resolved == fs / "file"
+
+        destination = (fs / "dst") / relative
+        assert str(destination.parent) == "work/dst"
+        assert str(destination / "child") == "work/dst/file/child"
+        assert str(destination.with_name("other")) == "work/dst/other"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_string_target_with_relative_working_dir() -> None:
+    client = await make_async_client(lambda request: httpx.Response(200))
+    try:
+        fs = client.sprite("demo").filesystem("work")
+        source = fs / "src"
+        assert str(await source.copy_to("other")) == "work/work/other"
+        assert str(await source.rename("other")) == "work/work/other"
+        assert str(await source.replace("other")) == "work/work/other"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_relative_to_with_string_on_left() -> None:
+    client = await make_async_client(lambda request: httpx.Response(500))
+    try:
+        fs = client.sprite("demo").filesystem(".")
+        relative = (fs / "/src/file").relative_to("/src")
+        assert str("/backup" / relative) == "/backup/file"
+
+        for path in ("../report", "../../report"):
+            outside = (fs / path).relative_to(".")
+            rebased = (fs / "/backup") / outside
+            assert str("/archive" / rebased) == f"/backup/{path}"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_async_relative_to_source_with_string_target() -> None:
     client = await make_async_client(lambda request: httpx.Response(200))
     try:

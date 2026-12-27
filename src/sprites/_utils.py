@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Iterator, Optional
 from urllib.parse import quote
@@ -49,8 +50,15 @@ def parse_datetime(value: Any) -> Optional[datetime]:
     """Parse API datetime strings, returning None for missing or invalid values."""
     if not value:
         return None
+    # Python 3.10's fromisoformat only accepts fractions of 3 or 6 digits, but the
+    # API can send any number of them.
+    text = re.sub(
+        r"\.(\d+)",
+        lambda match: "." + match[1][:6].ljust(6, "0"),
+        str(value).replace("Z", "+00:00"),
+    )
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return datetime.fromisoformat(text)
     except ValueError:
         return None
 

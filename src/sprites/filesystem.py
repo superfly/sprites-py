@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Union
 import httpx
 
 from ._path import _SpritePathBase
-from ._utils import sprite_base_url
+from ._utils import parse_datetime, sprite_base_url
 from .exceptions import (
     ERR_CODE_UNSUPPORTED_ON_SPRITES_2,
     DirectoryNotEmptyError,
@@ -207,21 +207,12 @@ class SpritePath(_SpritePathBase["SpritePath", "SpriteFilesystem"]):
             if entry is None:
                 raise FileNotFoundError_("stat", self._path)
 
-        mod_time = datetime.now()
-        if entry.get("modTime"):
-            try:
-                mod_time = datetime.fromisoformat(
-                    entry["modTime"].replace("Z", "+00:00")
-                )
-            except (ValueError, AttributeError):
-                pass
-
         return FileStat(
             name=entry.get("name", posixpath.basename(self._path)),
             path=entry.get("path", self._path),
             size=entry.get("size", 0),
             mode=entry.get("mode", "0644"),
-            mod_time=mod_time,
+            mod_time=parse_datetime(entry.get("modTime")) or datetime.now(),
             is_dir=is_dir,
         )
 

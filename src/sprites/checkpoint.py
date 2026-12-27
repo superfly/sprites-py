@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Iterator, Union
 import httpx
 
 from sprites._signals import signal_headers
-from sprites._utils import quote_path_segment, sprite_base_url
+from sprites._utils import parse_datetime, quote_path_segment, sprite_base_url
 from sprites.exceptions import APIError
 from sprites.types import Checkpoint, StreamMessage
 
@@ -158,9 +158,7 @@ def list_checkpoints(sprite: Sprite, history_filter: str = "") -> list[Checkpoin
     for item in data:
         checkpoint = Checkpoint(
             id=item.get("id", ""),
-            create_time=datetime.fromisoformat(
-                item.get("create_time", "").replace("Z", "+00:00")
-            ),
+            create_time=parse_datetime(item.get("create_time")) or datetime.now(),
             comment=item.get("comment"),
             history=item.get("history"),
         )
@@ -202,9 +200,7 @@ def get_checkpoint(sprite: Sprite, checkpoint_id: str) -> Checkpoint:
     data = response.json()
     return Checkpoint(
         id=data.get("id", ""),
-        create_time=datetime.fromisoformat(
-            data.get("create_time", "").replace("Z", "+00:00")
-        ),
+        create_time=parse_datetime(data.get("create_time")) or datetime.now(),
         comment=data.get("comment"),
         history=data.get("history"),
     )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -147,6 +148,25 @@ def test_list_and_get_checkpoints_parse_and_encode_paths(make_mock_client) -> No
         "/v1/sprites/demo/checkpoints",
         "/v1/sprites/demo/checkpoints/checkpoint%20one",
     ]
+
+
+@pytest.mark.parametrize(
+    ("fraction", "microsecond"),
+    [("", 0), (".5", 500000), (".123", 123000), (".123456789", 123456)],
+)
+def test_checkpoint_time_keeps_any_fraction_length(
+    make_mock_client, fraction: str, microsecond: int
+) -> None:
+    create_time = f"2026-01-12T21:24:42{fraction}Z"
+    client = make_mock_client(
+        lambda request: httpx.Response(200, json={"create_time": create_time})
+    )
+
+    checkpoint = client.sprite("demo").get_checkpoint("v1")
+
+    assert checkpoint.create_time == datetime(
+        2026, 1, 12, 21, 24, 42, microsecond, tzinfo=timezone.utc
+    )
 
 
 def test_get_checkpoint_raises_not_found(make_mock_client) -> None:

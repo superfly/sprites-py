@@ -211,6 +211,36 @@ for msg in stream:
     print(msg.type, msg.data)
 ```
 
+### Fork a checkpoint (Sprites 2)
+
+Create a named checkpoint once, then fork it for each independent job. Forks
+copy the filesystem and service definitions, not running processes. Services
+start fresh. Each fork is a separate, billable Sprite.
+
+```python
+for event in sprite.create_checkpoint("dependencies installed", id="prepared-v1"):
+    if event.type == "error":
+        raise RuntimeError(event.error or event.data)
+
+checkpoint = sprite.get_checkpoint("prepared-v1")
+child = sprite.fork(checkpoint.id, name="job-001")
+try:
+    print(child.run("pwd", capture_output=True).stdout)
+finally:
+    child.destroy()
+```
+
+Omit `name` for an API-generated name. With `ephemeral_disk=True`, the disk
+resets to the checkpoint on every cold start. You still need to delete the
+child. For an `AsyncSprite`, use `child = await sprite.fork("prepared-v1")`
+and `await child.destroy()`.
+
+[Forks](https://docs.fly.io/sprites/concepts/checkpoints) are limited to 30 per
+minute per source Sprite and count toward your creation limit. `fork()` raises
+`APIError` on HTTP or stream failures. Check `get_retry_after_seconds()` on a
+rate limit. The SDK doesn't retry automatically. If the response was interrupted,
+check whether the child exists before retrying.
+
 ### Services
 
 ```python

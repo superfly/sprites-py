@@ -24,6 +24,7 @@ from sprites import (
     URLSettings,
 )
 from sprites.exceptions import (
+    APIError,
     AuthenticationError,
     ExitError,
     FileNotFoundError_,
@@ -532,6 +533,47 @@ async def test_async_mkdir_exist_ok_still_raises_when_path_is_a_file() -> None:
         await client.aclose()
 
     assert seen == ["/v1/sprites/demo/fs/list"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", ["", '{"type":"complete"}\n'])
+async def test_async_named_checkpoint_and_generated_fork(suffix: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "Sprites-Api-Version" not in request.headers
+        assert request.headers["Authorization"] == "Bearer test-token"
+        if request.url.path.endswith("/checkpoint"):
+            assert json.loads(request.content) == {"comment": "ready", "id": "v2"}
+            return httpx.Response(
+                200, text='{"type":"info","data":"  ID: v2"}\n' + suffix
+            )
+        assert request.url.path == "/v1/sprites/demo/fork"
+        assert json.loads(request.content) == {"id": "v2"}
+        return httpx.Response(200, json={"type": "fork", "sprite_name": "generated"})
+
+    async with await make_async_client(handler) as client:
+        source = client.sprite("demo")
+        events = list(await source.create_checkpoint("ready", id="v2"))
+        assert events[0].data == "  ID: v2"
+        assert [event.type for event in events] == (
+            ["info", "complete"] if suffix else ["info"]
+        )
+        child = await source.fork("v2")
+        assert isinstance(child, AsyncSprite)
+        assert child.name == "generated" and child.client is client
+
+
+@pytest.mark.asyncio
+async def test_async_fork_surfaces_error_after_http_success() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text='{"type":"info"}\n{"type":"error","error":{"code":"fork_source_busy","message":"source busy"}}',
+        )
+
+    async with await make_async_client(handler) as client:
+        with pytest.raises(APIError, match="source busy") as caught:
+            await client.sprite("demo").fork("v2")
+        assert caught.value.error_code == "fork_source_busy"
 
 
 @pytest.mark.asyncio

@@ -7,6 +7,8 @@
   directory, and reported an empty directory as missing. A link to a directory
   counts as a directory. `iterdir()` and `listdir()` no longer raise `TypeError`
   on an empty directory.
+- Fixed timestamps with a fraction of other than 3 or 6 digits on Python 3.10,
+  which came back as the current time or `None`, or raised `ValueError`.
 
 ## 0.9.0
 

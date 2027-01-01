@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import httpx
 import pytest
 
 from sprites import NetworkPolicy, PolicyRule, SpritesClient, URLSettings
+from sprites.checkpoint import get_checkpoint, list_checkpoints
 from sprites.exceptions import APIError, ExitError, NotFoundError
 from sprites.exec import Cmd
 
@@ -210,6 +212,40 @@ def test_list_and_get_checkpoints_parse_and_encode_paths(make_mock_client) -> No
         "/v1/sprites/demo/checkpoints",
         "/v1/sprites/demo/checkpoints/checkpoint%20one",
     ]
+
+
+@pytest.mark.parametrize(
+    ("fraction", "microsecond"),
+    [("", 0), (".5", 500000), (".123", 123000), (".123456789", 123456)],
+)
+def test_checkpoint_time_keeps_any_fraction_length(
+    make_mock_client, fraction: str, microsecond: int
+) -> None:
+    create_time = f"2026-01-12T21:24:42{fraction}Z"
+    client = make_mock_client(
+        lambda request: httpx.Response(200, json={"create_time": create_time})
+    )
+
+    sprite = client.sprite("demo")
+    expected = datetime(2026, 1, 12, 21, 24, 42, microsecond, tzinfo=timezone.utc)
+
+    assert sprite.get_checkpoint("v1").create_time == expected
+    assert get_checkpoint(sprite, "v1").create_time == expected
+
+
+@pytest.mark.parametrize("item", [{}, {"create_time": "not-a-time"}])
+def test_checkpoint_functions_raise_on_invalid_time(make_mock_client, item) -> None:
+    client = make_mock_client(
+        lambda request: httpx.Response(
+            200, json=[item] if request.url.path.endswith("/checkpoints") else item
+        )
+    )
+    sprite = client.sprite("demo")
+
+    with pytest.raises(ValueError):
+        list_checkpoints(sprite)
+    with pytest.raises(ValueError):
+        get_checkpoint(sprite, "v1")
 
 
 def test_get_checkpoint_raises_not_found(make_mock_client) -> None:

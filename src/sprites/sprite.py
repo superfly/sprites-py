@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import httpx
 
-from ._utils import parse_sprite_info, quote_path_segment, sprite_base_url
+from ._utils import (
+    parse_datetime,
+    parse_sprite_info,
+    quote_path_segment,
+    sprite_base_url,
+)
 from .checkpoint import CHECKPOINT_TIMEOUT, fork_payload, parse_fork
 from .exceptions import (
     APIError,
@@ -182,34 +187,16 @@ class Sprite:
         sessions: List[Session] = []
 
         for s in result.get("sessions", []):
-            last_activity = None
-            if s.get("last_activity"):
-                try:
-                    last_activity = datetime.fromisoformat(
-                        s["last_activity"].replace("Z", "+00:00")
-                    )
-                except (ValueError, AttributeError):
-                    pass
-
-            created = datetime.now()
-            if s.get("created"):
-                try:
-                    created = datetime.fromisoformat(
-                        s["created"].replace("Z", "+00:00")
-                    )
-                except (ValueError, AttributeError):
-                    pass
-
             sessions.append(
                 Session(
                     id=s.get("id", ""),
                     command=s.get("command", ""),
                     workdir=s.get("workdir", ""),
-                    created=created,
+                    created=parse_datetime(s.get("created")) or datetime.now(),
                     bytes_per_second=s.get("bytes_per_second", 0),
                     is_active=s.get("is_active", False),
                     tty=s.get("tty", False),
-                    last_activity=last_activity,
+                    last_activity=parse_datetime(s.get("last_activity")),
                 )
             )
 
@@ -252,19 +239,10 @@ class Sprite:
         checkpoints: List[Checkpoint] = []
 
         for cp in raw:
-            create_time = datetime.now()
-            if cp.get("create_time"):
-                try:
-                    create_time = datetime.fromisoformat(
-                        cp["create_time"].replace("Z", "+00:00")
-                    )
-                except (ValueError, AttributeError):
-                    pass
-
             checkpoints.append(
                 Checkpoint(
                     id=cp.get("id", ""),
-                    create_time=create_time,
+                    create_time=parse_datetime(cp.get("create_time")) or datetime.now(),
                     comment=cp.get("comment"),
                     history=cp.get("history"),
                 )
@@ -299,18 +277,9 @@ class Sprite:
             )
 
         cp = response.json()
-        create_time = datetime.now()
-        if cp.get("create_time"):
-            try:
-                create_time = datetime.fromisoformat(
-                    cp["create_time"].replace("Z", "+00:00")
-                )
-            except (ValueError, AttributeError):
-                pass
-
         return Checkpoint(
             id=cp.get("id", ""),
-            create_time=create_time,
+            create_time=parse_datetime(cp.get("create_time")) or datetime.now(),
             comment=cp.get("comment"),
             history=cp.get("history"),
         )

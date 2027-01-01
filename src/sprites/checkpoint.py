@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterator, Optional, Union
 
 import httpx
 
 from sprites._signals import signal_headers
-from sprites._utils import quote_path_segment, sprite_base_url
+from sprites._utils import parse_timestamp, quote_path_segment, sprite_base_url
 from sprites.exceptions import APIError, parse_api_error
 from sprites.types import Checkpoint, StreamMessage
 
@@ -217,9 +216,7 @@ def list_checkpoints(sprite: Sprite, history_filter: str = "") -> list[Checkpoin
     for item in data:
         checkpoint = Checkpoint(
             id=item.get("id", ""),
-            create_time=datetime.fromisoformat(
-                item.get("create_time", "").replace("Z", "+00:00")
-            ),
+            create_time=parse_timestamp(item.get("create_time", "")),
             comment=item.get("comment"),
             history=item.get("history"),
         )
@@ -261,9 +258,7 @@ def get_checkpoint(sprite: Sprite, checkpoint_id: str) -> Checkpoint:
     data = response.json()
     return Checkpoint(
         id=data.get("id", ""),
-        create_time=datetime.fromisoformat(
-            data.get("create_time", "").replace("Z", "+00:00")
-        ),
+        create_time=parse_timestamp(data.get("create_time", "")),
         comment=data.get("comment"),
         history=data.get("history"),
     )

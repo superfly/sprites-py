@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Iterator, Optional
 from urllib.parse import quote
@@ -45,12 +46,25 @@ def websocket_base_url(base_url: str) -> str:
     return base_url
 
 
+def parse_timestamp(value: str) -> datetime:
+    """Parse an API datetime string, raising ValueError when it is invalid."""
+    # Python 3.10's fromisoformat only accepts fractions of 3 or 6 digits, but the
+    # API can send any number of them.
+    return datetime.fromisoformat(
+        re.sub(
+            r"\.(\d+)",
+            lambda match: "." + match[1][:6].ljust(6, "0"),
+            value.replace("Z", "+00:00"),
+        )
+    )
+
+
 def parse_datetime(value: Any) -> Optional[datetime]:
     """Parse API datetime strings, returning None for missing or invalid values."""
     if not value:
         return None
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parse_timestamp(str(value))
     except ValueError:
         return None
 

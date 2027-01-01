@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import httpx
 
-from ._utils import parse_sprite_info, quote_path_segment, sprite_base_url
+from ._utils import (
+    parse_datetime,
+    parse_sprite_info,
+    quote_path_segment,
+    sprite_base_url,
+)
 from .automations import (
     automation_payload,
     automations_url,
@@ -177,7 +182,7 @@ class AsyncSprite:
 
         sessions = []
         for item in response.json().get("sessions", []):
-            created = _parse_time(item.get("created")) or datetime.now()
+            created = parse_datetime(item.get("created")) or datetime.now()
             sessions.append(
                 Session(
                     id=item.get("id", ""),
@@ -187,7 +192,7 @@ class AsyncSprite:
                     bytes_per_second=int(item.get("bytes_per_second", 0)),
                     is_active=item.get("is_active", False),
                     tty=item.get("tty", False),
-                    last_activity=_parse_time(item.get("last_activity")),
+                    last_activity=parse_datetime(item.get("last_activity")),
                 )
             )
         return sessions
@@ -828,19 +833,10 @@ class AsyncSprite:
         return has_control_connection(self)
 
 
-def _parse_time(value: Any) -> Optional[datetime]:
-    if value:
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except (ValueError, AttributeError):
-            pass
-    return None
-
-
 def _checkpoint_from_dict(data: Dict[str, Any]) -> Checkpoint:
     return Checkpoint(
         id=data.get("id", ""),
-        create_time=_parse_time(data.get("create_time")) or datetime.now(),
+        create_time=parse_datetime(data.get("create_time")) or datetime.now(),
         comment=data.get("comment"),
         history=data.get("history"),
     )

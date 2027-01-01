@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Callable, Iterator
 import httpx
 
 from sprites._signals import signal_headers
-from sprites._utils import quote_path_segment, sprite_base_url
+from sprites._utils import parse_datetime, quote_path_segment, sprite_base_url
 from sprites.exceptions import APIError
 from sprites.types import Session, StreamMessage
 
@@ -92,34 +92,14 @@ def list_sessions(sprite: Sprite) -> list[Session]:
 
     sessions = []
     for s in sessions_data:
-        # Parse created time
-        created_str = s.get("created", "")
-        created = datetime.now()
-        if created_str:
-            try:
-                created = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
-            except ValueError:
-                pass
-
-        # Parse last activity time
-        last_activity = None
-        last_activity_str = s.get("last_activity")
-        if last_activity_str:
-            try:
-                last_activity = datetime.fromisoformat(
-                    last_activity_str.replace("Z", "+00:00")
-                )
-            except ValueError:
-                pass
-
         session = Session(
             id=s.get("id", ""),
             command=s.get("command", ""),
             workdir=s.get("workdir", ""),
-            created=created,
+            created=parse_datetime(s.get("created")) or datetime.now(),
             bytes_per_second=int(s.get("bytes_per_second", 0)),
             is_active=s.get("is_active", False),
-            last_activity=last_activity,
+            last_activity=parse_datetime(s.get("last_activity")),
             tty=s.get("tty", False),
         )
         sessions.append(session)

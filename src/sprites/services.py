@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from typing import TYPE_CHECKING, Callable, Iterator, Optional
 
 import httpx
 
 from sprites._signals import signal_headers
-from sprites._utils import quote_path_segment, sprite_base_url
+from sprites._utils import parse_datetime, quote_path_segment, sprite_base_url
 from sprites.exceptions import APIError
 from sprites.types import ServiceLogEvent, ServiceState, ServiceWithState
 
@@ -66,32 +65,12 @@ def _parse_service_with_state(data: dict) -> ServiceWithState:
     state = None
     state_data = data.get("state")
     if state_data:
-        started_at = None
-        started_at_str = state_data.get("started_at")
-        if started_at_str:
-            try:
-                started_at = datetime.fromisoformat(
-                    started_at_str.replace("Z", "+00:00")
-                )
-            except ValueError:
-                pass
-
-        next_restart_at = None
-        next_restart_str = state_data.get("next_restart_at")
-        if next_restart_str:
-            try:
-                next_restart_at = datetime.fromisoformat(
-                    next_restart_str.replace("Z", "+00:00")
-                )
-            except ValueError:
-                pass
-
         state = ServiceState(
             name=state_data.get("name", ""),
             status=state_data.get("status", "unknown"),
             pid=state_data.get("pid"),
-            started_at=started_at,
-            next_restart_at=next_restart_at,
+            started_at=parse_datetime(state_data.get("started_at")),
+            next_restart_at=parse_datetime(state_data.get("next_restart_at")),
             error=state_data.get("error"),
             restart_count=state_data.get("restart_count", 0),
         )

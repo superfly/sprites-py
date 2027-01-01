@@ -17,9 +17,12 @@ from .automations import (
 )
 from .checkpoint import (
     CHECKPOINT_TIMEOUT,
+    SPRITES_2_VERSION,
     CheckpointStream,
     RestoreStream,
     _MessageIterator,
+    fork_payload,
+    parse_fork,
 )
 from .exceptions import APIError, NetworkError, NotFoundError, SpriteError
 from .services import ServiceStream, _parse_service_with_state, _parse_stream_response
@@ -247,22 +250,28 @@ class AsyncSprite:
         self,
         comment: str = "",
         *,
+        id: Optional[str] = None,
         timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
     ) -> CheckpointStream:
         """Create a checkpoint and return its progress messages.
 
         Args:
             comment: Optional checkpoint comment.
+            id: Optional custom checkpoint ID (Sprites 2).
             timeout: HTTP timeout in seconds or an ``httpx.Timeout``.
 
         Returns:
             A finite iterator of checkpoint progress messages.
         """
         payload = {"comment": comment} if comment else {}
+        headers = self._headers()
+        if id is not None:
+            payload["id"] = id
+            headers["Sprites-Api-Version"] = SPRITES_2_VERSION
         try:
             response = await self.client._client.post(
                 f"{self._base_url()}/checkpoint",
-                headers=self._headers(),
+                headers=headers,
                 json=payload,
                 timeout=timeout,
             )
@@ -275,6 +284,34 @@ class AsyncSprite:
                 response=response.text,
             )
         return _MessageIterator(_parse_messages(response.text))
+
+    async def fork(
+        self,
+        checkpoint_id: str,
+        *,
+        name: Optional[str] = None,
+        ephemeral_disk: bool = False,
+        timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
+    ) -> AsyncSprite:
+        """Fork a Sprites 2 checkpoint and return the independent async child.
+
+        Omit name to let the API choose it. With ephemeral_disk, the child's
+        disk resets to the checkpoint on each cold start. Raises APIError on
+        HTTP or stream failure. The request isn't retried.
+        """
+        try:
+            response = await self.client.http_client.post(
+                f"{self._base_url()}/fork",
+                headers={"Sprites-Api-Version": SPRITES_2_VERSION},
+                json=fork_payload(checkpoint_id, name, ephemeral_disk),
+                timeout=timeout,
+            )
+        except httpx.RequestError as exc:
+            raise APIError(f"Failed to fork sprite: {exc}") from exc
+        info = parse_fork(response, self.name, name)
+        child = self.client.sprite(info["name"])
+        child._update_from_info(info)
+        return child
 
     async def restore_checkpoint(
         self,

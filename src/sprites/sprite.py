@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 import httpx
 
 from ._utils import parse_sprite_info, quote_path_segment, sprite_base_url
-from .checkpoint import CHECKPOINT_TIMEOUT, SPRITES_2_VERSION, fork_payload, parse_fork
+from .checkpoint import CHECKPOINT_TIMEOUT, fork_payload, parse_fork
 from .exceptions import (
     APIError,
     NetworkError,
@@ -355,7 +355,6 @@ class Sprite:
         try:
             response = self.client.http_client.post(
                 f"{self._base_url()}/fork",
-                headers={"Sprites-Api-Version": SPRITES_2_VERSION},
                 json=fork_payload(checkpoint_id, name, ephemeral_disk),
                 timeout=timeout,
             )

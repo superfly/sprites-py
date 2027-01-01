@@ -539,7 +539,7 @@ async def test_async_mkdir_exist_ok_still_raises_when_path_is_a_file() -> None:
 @pytest.mark.parametrize("suffix", ["", '{"type":"complete"}\n'])
 async def test_async_named_checkpoint_and_generated_fork(suffix: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["Sprites-Api-Version"] == "2026-12-01"
+        assert "Sprites-Api-Version" not in request.headers
         assert request.headers["Authorization"] == "Bearer test-token"
         if request.url.path.endswith("/checkpoint"):
             assert json.loads(request.content) == {"comment": "ready", "id": "v2"}

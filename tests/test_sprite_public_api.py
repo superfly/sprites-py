@@ -107,7 +107,7 @@ def test_fork_returns_independent_sprite_from_final_event(make_mock_client) -> N
         assert request.method == "POST"
         assert request.url.raw_path == b"/v1/sprites/demo%2Fname/fork"
         assert request.headers["Authorization"] == "Bearer test-token"
-        assert request.headers["Sprites-Api-Version"] == "2026-12-01"
+        assert "Sprites-Api-Version" not in request.headers
         assert request.extensions["timeout"]["read"] == 45
         assert json.loads(request.content) == {
             "id": "prepared-v1",

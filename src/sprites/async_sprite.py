@@ -17,7 +17,6 @@ from .automations import (
 )
 from .checkpoint import (
     CHECKPOINT_TIMEOUT,
-    SPRITES_2_VERSION,
     CheckpointStream,
     RestoreStream,
     _MessageIterator,
@@ -264,14 +263,12 @@ class AsyncSprite:
             A finite iterator of checkpoint progress messages.
         """
         payload = {"comment": comment} if comment else {}
-        headers = self._headers()
         if id is not None:
             payload["id"] = id
-            headers["Sprites-Api-Version"] = SPRITES_2_VERSION
         try:
             response = await self.client._client.post(
                 f"{self._base_url()}/checkpoint",
-                headers=headers,
+                headers=self._headers(),
                 json=payload,
                 timeout=timeout,
             )
@@ -302,7 +299,6 @@ class AsyncSprite:
         try:
             response = await self.client.http_client.post(
                 f"{self._base_url()}/fork",
-                headers={"Sprites-Api-Version": SPRITES_2_VERSION},
                 json=fork_payload(checkpoint_id, name, ephemeral_disk),
                 timeout=timeout,
             )

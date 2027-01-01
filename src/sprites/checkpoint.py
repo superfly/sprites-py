@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
 
 CHECKPOINT_TIMEOUT = 300.0
-SPRITES_2_VERSION = "2026-12-01"
 
 
 def fork_payload(
@@ -297,10 +296,8 @@ def create_checkpoint(
     payload = {}
     if comment:
         payload["comment"] = comment
-    headers = {"Content-Type": "application/json"}
     if id is not None:
         payload["id"] = id
-        headers["Sprites-Api-Version"] = SPRITES_2_VERSION
 
     # Use a separate client because the response body contains checkpoint events.
     with httpx.Client(
@@ -308,7 +305,9 @@ def create_checkpoint(
         headers={**signal_headers(), "Authorization": f"Bearer {sprite.client.token}"},
     ) as client:
         try:
-            response = client.post(url, json=payload, headers=headers)
+            response = client.post(
+                url, json=payload, headers={"Content-Type": "application/json"}
+            )
         except httpx.RequestError as e:
             raise APIError(f"Failed to create checkpoint: {e}") from e
 

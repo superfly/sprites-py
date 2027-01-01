@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 import httpx
 
 from ._utils import parse_sprite_info, quote_path_segment, sprite_base_url
-from .checkpoint import CHECKPOINT_TIMEOUT
+from .checkpoint import CHECKPOINT_TIMEOUT, fork_payload, parse_fork
 from .exceptions import (
+    APIError,
     NetworkError,
     NotFoundError,
     SpriteError,
@@ -318,6 +319,7 @@ class Sprite:
         self,
         comment: str = "",
         *,
+        id: Optional[str] = None,
         timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
     ):
         """
@@ -325,6 +327,7 @@ class Sprite:
 
         Args:
             comment: Optional comment for the checkpoint
+            id: Optional custom checkpoint ID (Sprites 2)
             timeout: HTTP timeout in seconds, or an httpx.Timeout configuration
                 (default: 300 seconds)
 
@@ -333,7 +336,34 @@ class Sprite:
         """
         from .checkpoint import create_checkpoint
 
-        return create_checkpoint(self, comment, timeout=timeout)
+        return create_checkpoint(self, comment, id=id, timeout=timeout)
+
+    def fork(
+        self,
+        checkpoint_id: str,
+        *,
+        name: Optional[str] = None,
+        ephemeral_disk: bool = False,
+        timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
+    ) -> "Sprite":
+        """Fork a Sprites 2 checkpoint and return the independent child Sprite.
+
+        Omit name to let the API choose it. With ephemeral_disk, the child's
+        disk resets to the checkpoint on each cold start. Raises APIError on
+        HTTP or stream failure. The request isn't retried.
+        """
+        try:
+            response = self.client.http_client.post(
+                f"{self._base_url()}/fork",
+                json=fork_payload(checkpoint_id, name, ephemeral_disk),
+                timeout=timeout,
+            )
+        except httpx.RequestError as exc:
+            raise APIError(f"Failed to fork sprite: {exc}") from exc
+        info = parse_fork(response, self.name, name)
+        child = self.client.sprite(info["name"])
+        child._update_from_info(info)
+        return child
 
     def restore_checkpoint(
         self,

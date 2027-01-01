@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import TYPE_CHECKING, Iterator, Union
+from typing import TYPE_CHECKING, Any, Iterator, Optional, Union
 
 import httpx
 
 from sprites._signals import signal_headers
 from sprites._utils import quote_path_segment, sprite_base_url
-from sprites.exceptions import APIError
+from sprites.exceptions import APIError, parse_api_error
 from sprites.types import Checkpoint, StreamMessage
 
 if TYPE_CHECKING:
@@ -18,6 +18,65 @@ if TYPE_CHECKING:
 
 
 CHECKPOINT_TIMEOUT = 300.0
+
+
+def fork_payload(
+    checkpoint_id: str, name: Optional[str], ephemeral_disk: bool
+) -> dict[str, Any]:
+    if not checkpoint_id:
+        raise ValueError("checkpoint_id is required")
+    payload: dict[str, Any] = {"id": checkpoint_id}
+    if name is not None:
+        payload["new_sprite_name"] = name
+    if ephemeral_disk:
+        payload["ephemeral_disk"] = True
+    return payload
+
+
+def parse_fork(
+    response: httpx.Response, source: str, name: Optional[str]
+) -> dict[str, Any]:
+    """Only a fork event confirms creation. Errors can follow HTTP 200."""
+    if response.status_code != 200:
+        raise parse_api_error(
+            response.status_code, response.content, dict(response.headers)
+        ) or APIError("Failed to fork sprite", status_code=response.status_code)
+
+    for line in response.iter_lines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise APIError("Invalid fork event") from exc
+        if not isinstance(event, dict):
+            raise APIError("Invalid fork event")
+        if event.get("type") == "error":
+            error = event.get("error")
+            if isinstance(error, dict):
+                raise APIError(
+                    error.get("message") or "Fork failed",
+                    error_code=error.get("code"),
+                    response=line,
+                )
+            raise APIError(
+                error or "Fork failed", error_code=event.get("code"), response=line
+            )
+        if event.get("type") == "fork":
+            info = event.get("sprite") or {}
+            if not isinstance(info, dict):
+                raise APIError("Invalid fork sprite")
+            child = event.get("sprite_name") or info.get("name")
+            if (
+                not isinstance(child, str)
+                or not child
+                or child == source
+                or (name is not None and child != name)
+                or info.get("name", child) != child
+            ):
+                raise APIError("Missing or unexpected fork name")
+            return {**info, "name": child}
+    raise APIError("Fork response ended without a fork event")
 
 
 class CheckpointStream:
@@ -214,6 +273,7 @@ def create_checkpoint(
     sprite: Sprite,
     comment: str = "",
     *,
+    id: Optional[str] = None,
     timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
 ) -> CheckpointStream:
     """Create a new checkpoint.
@@ -221,6 +281,7 @@ def create_checkpoint(
     Args:
         sprite: The sprite to checkpoint.
         comment: Optional comment for the checkpoint.
+        id: Optional custom checkpoint ID (Sprites 2).
         timeout: HTTP timeout in seconds, or an httpx.Timeout configuration.
             Defaults to five minutes.
 
@@ -235,6 +296,8 @@ def create_checkpoint(
     payload = {}
     if comment:
         payload["comment"] = comment
+    if id is not None:
+        payload["id"] = id
 
     # Use a separate client because the response body contains checkpoint events.
     with httpx.Client(

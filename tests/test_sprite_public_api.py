@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from sprites import NetworkPolicy, PolicyRule, SpritesClient, URLSettings
-from sprites.exceptions import ExitError, NotFoundError
+from sprites.exceptions import APIError, ExitError, NotFoundError
 from sprites.exec import Cmd
 
 
@@ -100,6 +100,69 @@ def test_list_sessions_parses_session_metadata(make_mock_client) -> None:
     assert sessions[0].id == "sess-1"
     assert sessions[0].tty is True
     assert sessions[0].last_activity is not None
+
+
+def test_fork_returns_independent_sprite_from_final_event(make_mock_client) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.raw_path == b"/v1/sprites/demo%2Fname/fork"
+        assert request.headers["Authorization"] == "Bearer test-token"
+        assert "Sprites-Api-Version" not in request.headers
+        assert request.extensions["timeout"]["read"] == 45
+        assert json.loads(request.content) == {
+            "id": "prepared-v1",
+            "new_sprite_name": "work",
+            "ephemeral_disk": True,
+        }
+        return httpx.Response(
+            200,
+            text='{"type":"info"}\n\n{"type":"fork","sprite":{"name":"work","id":"child-id","url":"https://work.test"}}\n',
+        )
+
+    client = make_mock_client(handler)
+    source = client.sprite("demo/name")
+    child = source.fork("prepared-v1", name="work", ephemeral_disk=True, timeout=45)
+    assert (child.name, child.id, child.url) == (
+        "work",
+        "child-id",
+        "https://work.test",
+    )
+    assert child.client is client
+    assert source.name == "demo/name" and source.id is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"type":"info"}\n',
+        '{"type":"fork",',
+        '{"type":"fork","sprite_name":"source"}',
+        '{"type":"fork","sprite_name":"work","sprite":{"name":"other"}}',
+    ],
+)
+def test_fork_requires_confirmed_child(make_mock_client, body) -> None:
+    client = make_mock_client(lambda request: httpx.Response(200, text=body))
+    with pytest.raises(APIError):
+        client.sprite("source").fork("v1", name="work")
+
+
+def test_fork_reports_rate_limit_without_retry(make_mock_client) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "12"},
+            json={"error": {"code": "rate_limited", "message": "wait"}},
+        )
+
+    with pytest.raises(APIError) as caught:
+        make_mock_client(handler).sprite("source").fork("v1")
+    assert len(requests) == 1
+    assert caught.value.is_rate_limit_error()
+    assert caught.value.get_retry_after_seconds() == 12
+    assert caught.value.error_code == "rate_limited"
 
 
 def test_list_and_get_checkpoints_parse_and_encode_paths(make_mock_client) -> None:

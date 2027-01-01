@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from sprites import NetworkPolicy, PolicyRule, SpritesClient, URLSettings
+from sprites.checkpoint import get_checkpoint, list_checkpoints
 from sprites.exceptions import ExitError, NotFoundError
 from sprites.exec import Cmd
 
@@ -162,11 +163,26 @@ def test_checkpoint_time_keeps_any_fraction_length(
         lambda request: httpx.Response(200, json={"create_time": create_time})
     )
 
-    checkpoint = client.sprite("demo").get_checkpoint("v1")
+    sprite = client.sprite("demo")
+    expected = datetime(2026, 1, 12, 21, 24, 42, microsecond, tzinfo=timezone.utc)
 
-    assert checkpoint.create_time == datetime(
-        2026, 1, 12, 21, 24, 42, microsecond, tzinfo=timezone.utc
+    assert sprite.get_checkpoint("v1").create_time == expected
+    assert get_checkpoint(sprite, "v1").create_time == expected
+
+
+@pytest.mark.parametrize("item", [{}, {"create_time": "not-a-time"}])
+def test_checkpoint_functions_raise_on_invalid_time(make_mock_client, item) -> None:
+    client = make_mock_client(
+        lambda request: httpx.Response(
+            200, json=[item] if request.url.path.endswith("/checkpoints") else item
+        )
     )
+    sprite = client.sprite("demo")
+
+    with pytest.raises(ValueError):
+        list_checkpoints(sprite)
+    with pytest.raises(ValueError):
+        get_checkpoint(sprite, "v1")
 
 
 def test_get_checkpoint_raises_not_found(make_mock_client) -> None:

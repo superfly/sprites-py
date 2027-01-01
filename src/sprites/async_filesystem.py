@@ -217,7 +217,7 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
         for entry in (await self._list("iterdir")).get("entries") or []:
             name = entry.get("name", "")
             if name:
-                yield self._new(posixpath.join(self._path, name))
+                yield self._new(posixpath.join(self._lexical, name))
 
     async def listdir(self) -> List[str]:
         """Return names contained in this remote directory."""
@@ -317,7 +317,9 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
                 "workingDir": self._fs._working_dir,
             },
         )
-        return self._new(target_path)
+        return self._target_result(
+            target, target_path, type(self)(self._fs, target_path)
+        )
 
     async def replace(
         self, target: Union[str, "AsyncSpritePath", SpritePath]
@@ -351,7 +353,9 @@ class AsyncSpritePath(_SpritePathBase["AsyncSpritePath", "AsyncSpriteFilesystem"
                 "recursive": recursive,
             },
         )
-        return self._new(target_path)
+        return self._target_result(
+            target, target_path, type(self)(self._fs, target_path)
+        )
 
     async def chmod(self, mode: int, recursive: bool = False) -> None:
         """Change remote path permissions.
@@ -410,6 +414,8 @@ class AsyncSpriteFilesystem:
         self, path: Union[str, AsyncSpritePath, SpritePath]
     ) -> AsyncSpritePath:
         """Create a path relative to this filesystem."""
+        if isinstance(path, _SpritePathBase) and path._origin:
+            return self._new_path(path._lexical)._from_operand(path)
         if hasattr(path, "_path"):
             return self._new_path(path._path)
         return self._new_path(path)

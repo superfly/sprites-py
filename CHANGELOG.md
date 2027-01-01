@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
+- Added `Sprite.fork()` and `AsyncSprite.fork()` to create a new Sprite from
+  a checkpoint on Sprites 2.
+- Both clients now ask the API to report a missing Sprite when calling
+  `destroy_sprite()` or `delete_sprite()`.
 - Fixed `stat()`, `exists()`, `is_dir()`, `is_file()` and `mkdir(exist_ok=True)`
   on directories, which described a directory's first child instead of the
   directory, and reported an empty directory as missing. A link to a directory

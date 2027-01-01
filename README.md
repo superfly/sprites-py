@@ -218,11 +218,12 @@ copy the filesystem and service definitions, not running processes. Services
 start fresh. Each fork is a separate, billable Sprite.
 
 ```python
-events = list(sprite.create_checkpoint("dependencies installed", id="prepared-v1"))
-if not events or events[-1].type != "complete":
-    raise RuntimeError("Checkpoint did not complete")
+for event in sprite.create_checkpoint("dependencies installed", id="prepared-v1"):
+    if event.type == "error":
+        raise RuntimeError(event.error or event.data)
 
-child = sprite.fork("prepared-v1", name="job-001")
+checkpoint = sprite.get_checkpoint("prepared-v1")
+child = sprite.fork(checkpoint.id, name="job-001")
 try:
     print(child.run("pwd", capture_output=True).stdout)
 finally:

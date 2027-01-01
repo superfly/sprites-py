@@ -536,22 +536,26 @@ async def test_async_mkdir_exist_ok_still_raises_when_path_is_a_file() -> None:
 
 
 @pytest.mark.asyncio
-async def test_async_named_checkpoint_and_generated_fork() -> None:
+@pytest.mark.parametrize("suffix", ["", '{"type":"complete"}\n'])
+async def test_async_named_checkpoint_and_generated_fork(suffix: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["Sprites-Api-Version"] == "2026-12-01"
         assert request.headers["Authorization"] == "Bearer test-token"
         if request.url.path.endswith("/checkpoint"):
             assert json.loads(request.content) == {"comment": "ready", "id": "v2"}
-            return httpx.Response(200, json={"type": "complete"})
+            return httpx.Response(
+                200, text='{"type":"info","data":"  ID: v2"}\n' + suffix
+            )
         assert request.url.path == "/v1/sprites/demo/fork"
         assert json.loads(request.content) == {"id": "v2"}
         return httpx.Response(200, json={"type": "fork", "sprite_name": "generated"})
 
     async with await make_async_client(handler) as client:
         source = client.sprite("demo")
-        assert (
-            list(await source.create_checkpoint("ready", id="v2"))[-1].type
-            == "complete"
+        events = list(await source.create_checkpoint("ready", id="v2"))
+        assert events[0].data == "  ID: v2"
+        assert [event.type for event in events] == (
+            ["info", "complete"] if suffix else ["info"]
         )
         child = await source.fork("v2")
         assert isinstance(child, AsyncSprite)
